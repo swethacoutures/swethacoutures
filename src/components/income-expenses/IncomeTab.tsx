@@ -51,9 +51,31 @@ interface IncomeEntry {
   onlineAmount?: number;
 }
 
+/**
+ * How many entries are drawn before the "show more" button appears.
+ *
+ * The list used to be a fixed-height box with its own scrollbar. On a phone that is a
+ * scroll trap: a flick inside it scrolls the list, a flick a few pixels outside scrolls the
+ * page, and the boundary is invisible. The box is now only there on a real screen; on a
+ * phone the page simply grows, which is why the count has to be capped — a career-wide
+ * filter is thousands of rows and every one of them would be rendered.
+ */
+const PAGE_SIZE = 20;
+
 const IncomeTab = ({ dateRange, onDataChange, loading }: IncomeTabProps) => {
   const confirm = useConfirm();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  /**
+   * This tab's own fetch, which is not the same thing as the page's.
+   *
+   * The `loading` prop tracks the summary cards at the top; this list reads bills, legacy
+   * billing and custom income separately and finishes later. Trusting the prop meant the
+   * tab announced "no entries yet" and a total of ₹0 for the seconds in between — a
+   * confident, wrong answer, and the reason the page felt broken on a phone, where that
+   * gap is longest.
+   */
+  const [fetching, setFetching] = useState(true);
   const [showCategoryBreakdown, setShowCategoryBreakdown] = useState(false);
   const [incomeEntries, setIncomeEntries] = useState<IncomeEntry[]>([]);
   const [editingEntry, setEditingEntry] = useState<IncomeEntry | null>(null);
@@ -78,6 +100,7 @@ const IncomeTab = ({ dateRange, onDataChange, loading }: IncomeTabProps) => {
   });
 
   const fetchIncomeData = async () => {
+    setFetching(true);
     try {
       // Fetch all, then filter client-side so string-dated and Timestamp-dated records are
       // both included (consistent with the rest of the app — see utils/financeReports).
@@ -164,11 +187,15 @@ const IncomeTab = ({ dateRange, onDataChange, loading }: IncomeTabProps) => {
         description: "Failed to fetch income data",
         variant: "destructive",
       });
+    } finally {
+      setFetching(false);
     }
   };
 
   useEffect(() => {
     fetchIncomeData();
+    // A new period starts at the top of its own list, not part-way down the last one's.
+    setVisibleCount(PAGE_SIZE);
   }, [dateRange]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -352,6 +379,12 @@ const IncomeTab = ({ dateRange, onDataChange, loading }: IncomeTabProps) => {
 
   const totalIncome = incomeEntries.reduce((sum, entry) => sum + (entry.amount || 0), 0);
 
+  /**
+   * Only while there is genuinely nothing to show. A refresh after an edit keeps the list
+   * on screen and updates it in place, rather than blanking the page the admin is reading.
+   */
+  const showSkeleton = (loading || fetching) && incomeEntries.length === 0;
+
   if (showCategoryBreakdown) {
     return (
       <CategoryBreakdown 
@@ -368,24 +401,28 @@ const IncomeTab = ({ dateRange, onDataChange, loading }: IncomeTabProps) => {
       <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
         <div className="min-w-0">
           <h2 className="text-lg sm:text-xl font-semibold">Income Collected</h2>
-          <p className="text-sm text-gray-600 dark:text-gray-400">Total: ₹{totalIncome.toLocaleString()}</p>
+          <p className="text-sm text-gray-600 dark:text-gray-400">
+            Total: {showSkeleton ? '…' : `₹${totalIncome.toLocaleString()}`}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {/* Two equal halves on a phone: side by side, both thumb-sized, and neither one
+            squeezed down to an icon by the other. */}
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           <Button
             variant="outline"
             onClick={() => setShowCategoryBreakdown(true)}
-            className="flex-1 sm:flex-none bg-gradient-to-r from-purple-50 to-pink-50 border-purple-200 dark:from-purple-900/20 dark:to-pink-900/20"
+            className="w-full min-w-0 border-purple-200 bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-900/20 dark:to-pink-900/20 sm:w-auto"
           >
-            <BarChart3 className="h-4 w-4 mr-2" />
-            <span className="truncate">Category Breakdown</span>
+            <BarChart3 className="mr-2 h-4 w-4 shrink-0" />
+            <span className="truncate">Categories</span>
           </Button>
           <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
             <DialogTrigger asChild>
-              <Button 
-                className="bg-gradient-to-r from-green-600 to-blue-600"
+              <Button
+                className="w-full bg-gradient-to-r from-green-600 to-blue-600 sm:w-auto"
                 onClick={resetForm}
               >
-                <Plus className="h-4 w-4 mr-2" />
+                <Plus className="mr-2 h-4 w-4 shrink-0" />
                 Add Income
               </Button>
             </DialogTrigger>
@@ -518,12 +555,16 @@ const IncomeTab = ({ dateRange, onDataChange, loading }: IncomeTabProps) => {
 
       {/* Income Entries */}
       <Card className="border-0 shadow-md">
-        <CardHeader>
-          <CardTitle>Income History</CardTitle>
-          <CardDescription>All income entries including sales and custom sources</CardDescription>
+        {/* Tighter on a phone: the default card padding spent most of a screen on a
+            two-line heading before a single entry was visible. */}
+        <CardHeader className="p-4 pb-3 sm:p-6">
+          <CardTitle className="text-base sm:text-lg">Income History</CardTitle>
+          <CardDescription className="text-xs sm:text-sm">
+            All income entries including sales and custom sources
+          </CardDescription>
         </CardHeader>
-        <CardContent>
-          {loading ? (
+        <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+          {showSkeleton ? (
             <div className="space-y-4">
               {[...Array(5)].map((_, i) => (
                 <div key={i} className="animate-pulse flex items-center space-x-4 p-4 border rounded-lg">
@@ -535,131 +576,161 @@ const IncomeTab = ({ dateRange, onDataChange, loading }: IncomeTabProps) => {
               ))}
             </div>
           ) : incomeEntries.length > 0 ? (
-            <div className="h-96 overflow-y-auto">
-              <div className="space-y-3 pr-2">
-                {incomeEntries.map((entry) => (
-                <div key={entry.id} className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between p-3 sm:p-4 border rounded-lg hover:bg-gray-50 dark:bg-gray-800/50">
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
-                    <div className={`shrink-0 p-2 rounded-full ${entry.type === 'billing' ? 'bg-blue-100' : 'bg-green-100'}`}>
-                      {entry.type === 'billing' ? (
-                        <Receipt className={`h-4 w-4 ${entry.type === 'billing' ? 'text-blue-600' : 'text-green-600'}`} />
-                      ) : (
-                        <DollarSign className="h-4 w-4 text-green-600" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium break-words">
-                        {entry.type === 'billing'
-                          ? entry.billNumber || entry.billId
-                          : entry.sourceName}
-                        {entry.instalment && (
-                          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                            {entry.instalment}
-                          </span>
-                        )}
-                        {entry.importedFrom && (
-                          <span
-                            className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-normal text-violet-800 dark:bg-violet-900/40 dark:text-violet-300"
-                            title={`Imported from ${entry.importedFrom}`}
-                          >
-                            Imported
-                          </span>
-                        )}
-                      </div>
-                      {entry.type === 'billing' && (entry.billBalance || 0) > 0.5 && (
-                        <div className="mt-0.5 text-xs text-red-600 dark:text-red-400">
-                          Still pending on this bill: ₹{(entry.billBalance || 0).toLocaleString()}
+            <div className="space-y-3">
+              {/*
+                The scroll box exists only from `sm` upwards. On a phone a nested scroller
+                steals the flick that was meant for the page, and there is nothing on screen
+                to say where one ends and the other begins.
+              */}
+              <div className="space-y-2.5 sm:max-h-[30rem] sm:overflow-y-auto sm:pr-2">
+                {incomeEntries.slice(0, visibleCount).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="rounded-xl border p-3 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800/50 sm:p-4"
+                  >
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:gap-3">
+                        <div
+                          className={`mt-0.5 shrink-0 rounded-full p-2 ${
+                            entry.type === 'billing'
+                              ? 'bg-blue-100 dark:bg-blue-900/40'
+                              : 'bg-green-100 dark:bg-green-900/40'
+                          }`}
+                        >
+                          {entry.type === 'billing' ? (
+                            <Receipt className="h-4 w-4 text-blue-600" />
+                          ) : (
+                            <DollarSign className="h-4 w-4 text-green-600" />
+                          )}
                         </div>
-                      )}
-                      <div className="mt-1 text-sm text-gray-600 flex flex-wrap items-center gap-x-3 gap-y-1">
-                        {entry.customerName && (
-                          <span className="flex items-center min-w-0">
-                            <User className="h-3 w-3 mr-1 shrink-0" />
-                            <span className="truncate">{entry.customerName}</span>
-                          </span>
-                        )}
-                        {entry.category && (
-                          <span className="bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded text-xs">
-                            {entry.category}
-                          </span>
-                        )}
-                        {/* Payment Mode Display */}
-                        {entry.paymentMode && (
-                          <span className="flex items-center">
+                        <div className="min-w-0 flex-1">
+                          <div className="break-words text-sm font-medium sm:text-base">
+                            {entry.type === 'billing'
+                              ? entry.billNumber || entry.billId
+                              : entry.sourceName}
+                            {entry.instalment && (
+                              <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                                {entry.instalment}
+                              </span>
+                            )}
+                            {entry.importedFrom && (
+                              <span
+                                className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-normal text-violet-800 dark:bg-violet-900/40 dark:text-violet-300"
+                                title={`Imported from ${entry.importedFrom}`}
+                              >
+                                Imported
+                              </span>
+                            )}
+                          </div>
+                          {entry.type === 'billing' && (entry.billBalance || 0) > 0.5 && (
+                            <div className="mt-0.5 text-xs text-red-600 dark:text-red-400">
+                              Still pending on this bill: ₹{(entry.billBalance || 0).toLocaleString()}
+                            </div>
+                          )}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600 dark:text-gray-400 sm:text-sm">
+                            {entry.customerName && (
+                              <span className="flex min-w-0 max-w-full items-center">
+                                <User className="mr-1 h-3 w-3 shrink-0" />
+                                <span className="truncate">{entry.customerName}</span>
+                              </span>
+                            )}
+                            {entry.category && (
+                              <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] dark:bg-gray-700">
+                                {entry.category}
+                              </span>
+                            )}
                             {entry.paymentMode === 'cash' && (
-                              <span className="flex items-center bg-green-100 text-green-800 px-2 py-1 rounded text-xs">
-                                <Banknote className="h-3 w-3 mr-1" />
+                              <span className="flex items-center rounded bg-green-100 px-1.5 py-0.5 text-[11px] text-green-800 dark:bg-green-900/40 dark:text-green-300">
+                                <Banknote className="mr-1 h-3 w-3" />
                                 Cash
                               </span>
                             )}
                             {entry.paymentMode === 'online' && (
-                              <span className="flex items-center bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs">
-                                <CreditCard className="h-3 w-3 mr-1" />
+                              <span className="flex items-center rounded bg-blue-100 px-1.5 py-0.5 text-[11px] text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
+                                <CreditCard className="mr-1 h-3 w-3" />
                                 Online
                               </span>
                             )}
                             {entry.paymentMode === 'split' && (
-                              <span className="flex items-center bg-purple-100 text-purple-800 px-2 py-1 rounded text-xs">
-                                <ArrowLeftRight className="h-3 w-3 mr-1" />
+                              <span className="flex items-center rounded bg-purple-100 px-1.5 py-0.5 text-[11px] text-purple-800 dark:bg-purple-900/40 dark:text-purple-300">
+                                <ArrowLeftRight className="mr-1 h-3 w-3" />
                                 Split
                               </span>
                             )}
-                          </span>
-                        )}
-                        <span className="flex items-center">
-                          <Calendar className="h-3 w-3 mr-1" />
-                          {formatDate(entry.date)}
-                        </span>
-                      </div>
-                      {entry.notes && (
-                        <div className="text-xs text-gray-500 mt-1">{entry.notes}</div>
-                      )}
-                      {/* Split Payment Breakdown */}
-                      {entry.paymentMode === 'split' && (
-                        <div className="text-xs text-gray-600 dark:text-gray-400 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                          <span className="flex items-center">
-                            <Banknote className="h-3 w-3 mr-1 text-green-600" />
-                            Cash: ₹{(entry.cashAmount || 0).toLocaleString()}
-                          </span>
-                          <span className="flex items-center">
-                            <CreditCard className="h-3 w-3 mr-1 text-blue-600" />
-                            Online: ₹{(entry.onlineAmount || 0).toLocaleString()}
-                          </span>
+                            <span className="flex items-center whitespace-nowrap">
+                              <Calendar className="mr-1 h-3 w-3 shrink-0" />
+                              {formatDate(entry.date)}
+                            </span>
+                          </div>
+                          {entry.notes && (
+                            <div className="mt-1 break-words text-xs text-gray-500">{entry.notes}</div>
+                          )}
+                          {entry.paymentMode === 'split' && (
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400">
+                              <span className="flex items-center">
+                                <Banknote className="mr-1 h-3 w-3 text-green-600" />
+                                Cash: ₹{(entry.cashAmount || 0).toLocaleString()}
+                              </span>
+                              <span className="flex items-center">
+                                <CreditCard className="mr-1 h-3 w-3 text-blue-600" />
+                                Online: ₹{(entry.onlineAmount || 0).toLocaleString()}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                    <div className="text-right">
-                      <div className="font-bold text-green-600">₹{entry.amount.toLocaleString()}</div>
-                      <div className="text-xs text-gray-500">
-                        {entry.type === 'billing' ? 'collected' : 'custom'}
+                      </div>
+
+                      {/* On a phone the amount and the buttons share one strip under the
+                          details, so nothing has to compete for the same line. */}
+                      <div className="flex items-center justify-between gap-3 border-t border-gray-100 pt-2 dark:border-gray-700 sm:justify-end sm:border-0 sm:pt-0">
+                        <div className="sm:text-right">
+                          <div className="font-bold text-green-600">
+                            ₹{entry.amount.toLocaleString()}
+                          </div>
+                          <div className="text-xs text-gray-500">
+                            {entry.type === 'billing' ? 'collected' : 'custom'}
+                          </div>
+                        </div>
+                        {entry.type === 'custom' && (
+                          <div className="flex shrink-0 gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleEdit(entry)}
+                              aria-label={`Edit ${entry.sourceName || 'income entry'}`}
+                              className="h-9 w-9 p-0 text-blue-600 hover:bg-blue-50 hover:text-blue-800"
+                            >
+                              <Edit2 className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleDelete(entry)}
+                              aria-label={`Delete ${entry.sourceName || 'income entry'}`}
+                              className="h-9 w-9 p-0 text-red-600 hover:bg-red-50 hover:text-red-800"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
-                    {entry.type === 'custom' && (
-                      <div className="flex space-x-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleEdit(entry)}
-                          className="h-8 w-8 p-0 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
-                        >
-                          <Edit2 className="h-3 w-3" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDelete(entry)}
-                          className="h-8 w-8 p-0 text-red-600 hover:text-red-800 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
-                      </div>
-                    )}
                   </div>
-                </div>
-              ))}
+                ))}
               </div>
+
+              {incomeEntries.length > visibleCount && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+                >
+                  Show {Math.min(PAGE_SIZE, incomeEntries.length - visibleCount)} more
+                  <span className="ml-1 text-gray-500">
+                    ({incomeEntries.length - visibleCount} left)
+                  </span>
+                </Button>
+              )}
             </div>
           ) : (
             <div className="text-center py-12">

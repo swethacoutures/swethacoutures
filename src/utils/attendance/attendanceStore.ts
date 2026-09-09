@@ -48,11 +48,30 @@ export const paymentId = (empCode: string, periodKey: string) => `${empCode}_${p
 
 /* ------------------------------------------------------------------ employees */
 
+/**
+ * Every fingerprint identity, in device-number order.
+ *
+ * Ordered by the code rather than the name because the code is what the shop actually
+ * calls people by, and because a name can be missing — sorting by it put everyone still
+ * showing as a bare number in a clump at the top, in an order that changed as names
+ * arrived. Numerically, so 2 comes before 10; lettered codes follow the numbers.
+ */
 export async function fetchEmployees(): Promise<AttendanceEmployee[]> {
   const snapshot = await getDocs(collection(db, EMPLOYEES_COLLECTION));
   return snapshot.docs
     .map((snap) => ({ id: snap.id, ...snap.data() }) as AttendanceEmployee)
-    .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    .sort((a, b) => {
+      const codeA = String(a.empCode || '').trim();
+      const codeB = String(b.empCode || '').trim();
+      const numA = Number(codeA);
+      const numB = Number(codeB);
+      const aIsNumber = codeA !== '' && Number.isFinite(numA);
+      const bIsNumber = codeB !== '' && Number.isFinite(numB);
+      if (aIsNumber && bIsNumber) return numA - numB;
+      if (aIsNumber) return -1;
+      if (bIsNumber) return 1;
+      return codeA.localeCompare(codeB);
+    });
 }
 
 export async function saveEmployee(

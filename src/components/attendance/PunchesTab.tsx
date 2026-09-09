@@ -38,6 +38,13 @@ interface PunchesTabProps {
   periodLabel: string;
   /** The shop's rules — they decide which presses are repeats. */
   settings?: AttendanceSettings;
+  /**
+   * Who a PIN belongs to, worked out now rather than read off the punch.
+   *
+   * A punch arrives carrying a PIN and no name at all; the name written onto it is
+   * whatever was known that second, which for a new employee is nothing.
+   */
+  resolveName?: (empCode: string, storedName?: string) => string;
 }
 
 /** How each role is drawn. `repeat` is deliberately quiet: it is not a period boundary. */
@@ -99,7 +106,15 @@ const PunchesTab: React.FC<PunchesTabProps> = ({
   onChanged,
   periodLabel,
   settings = DEFAULT_ATTENDANCE_SETTINGS,
+  resolveName,
 }) => {
+  const nameOf = React.useCallback(
+    (punch: Pick<DevicePunch, 'userPin' | 'employeeName'>) =>
+      resolveName
+        ? resolveName(punch.userPin, punch.employeeName)
+        : punch.employeeName || punch.userPin,
+    [resolveName]
+  );
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const confirm = useConfirm();
@@ -108,7 +123,7 @@ const PunchesTab: React.FC<PunchesTabProps> = ({
     const accepted = await confirm({
       title: `Delete the punch at ${punch.punchTimeLocal}?`,
       description:
-        `${punch.employeeName || punch.userPin}. The day record on the Records tab is not ` +
+        `${nameOf(punch)}. The day record on the Records tab is not ` +
         'changed — correct that separately if the hours are now wrong. This deletion is ' +
         'recorded in the activity log.',
       confirmLabel: 'Delete punch',
@@ -141,13 +156,15 @@ const PunchesTab: React.FC<PunchesTabProps> = ({
       if (employeeFilter !== 'all' && punch.userPin !== employeeFilter) return false;
       if (!term) return true;
       return (
+        // The name on screen is the resolved one, so that is what search has to match.
+        nameOf(punch).toLowerCase().includes(term) ||
         (punch.employeeName || '').toLowerCase().includes(term) ||
         (punch.userPin || '').toLowerCase().includes(term) ||
         (punch.punchTimeLocal || '').toLowerCase().includes(term) ||
         (punch.deviceSn || '').toLowerCase().includes(term)
       );
     });
-  }, [punches, search, employeeFilter]);
+  }, [punches, search, employeeFilter, nameOf]);
 
   /**
    * Check-in or check-out, decided HERE rather than by the terminal.
@@ -242,7 +259,7 @@ const PunchesTab: React.FC<PunchesTabProps> = ({
     ];
 
     const rows = filtered.map((punch) => [
-      punch.employeeName || punch.userPin,
+      nameOf(punch),
       punch.userPin,
       punch.punchDate,
       timeOf(punch),
@@ -375,7 +392,7 @@ const PunchesTab: React.FC<PunchesTabProps> = ({
                     <TableRow key={punch.id}>
                       <TableCell>
                         <div className="font-medium text-gray-900 dark:text-gray-100">
-                          {punch.employeeName || punch.userPin}
+                          {nameOf(punch)}
                         </div>
                         <div className="text-xs text-gray-500">PIN {punch.userPin}</div>
                       </TableCell>
@@ -439,7 +456,7 @@ const PunchesTab: React.FC<PunchesTabProps> = ({
               <CardContent className="flex items-center justify-between gap-3 p-3">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-gray-900 dark:text-gray-100">
-                    {punch.employeeName || punch.userPin}
+                    {nameOf(punch)}
                   </p>
                   <p className="font-mono text-xs text-gray-500">
                     {formatDate(punch.punchDate)} · {timeOf(punch)}

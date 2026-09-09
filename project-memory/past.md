@@ -5,6 +5,35 @@
 
 ---
 
+---
+
+## Lesson (2026-09-09) — a loading flag that belongs to somebody else
+
+Two of the three "this page is broken" symptoms on Income & Expenses were not layout at all.
+
+**The Expenses tab was reporting "No Expense Entries · Total ₹0" while its own fetch was still
+running**, directly beneath a summary card reading ₹74,005. It rendered the `loading` prop the
+parent passes down — and that prop tracks the summary cards, which finish seconds earlier
+because the tab additionally reads inventory, every staff member's attendance and the custom
+expenses. An empty state is a claim. A component may only make it about data it has actually
+finished loading itself, which means owning a fetch flag rather than borrowing one.
+
+**And the bank statement's dates were a month and a day out, silently.** `XLSX.read(…,
+{ cellDates: true })` had already converted "08/09/2026" into a Date — month-first, its
+default — before the file's own carefully-documented day-first parser could look at it, and
+then UTC getters on a local-midnight Date took one more day off in IST. Nothing failed; the
+rows imported cleanly under the wrong dates, which is the worst way for a parser to be wrong.
+Two rules came out of it: never let a spreadsheet library guess a date format the app has
+already decided (`raw: true`, parse the text yourself), and never read a Date with UTC getters
+unless it was BUILT in UTC — hence `toKeyUTC` for Excel serials and `toKeyLocal` for parsed
+text, named so the next person cannot mix them by accident.
+
+The related habit: **a stored display name is a snapshot, not a fact.** `attendanceRecords`
+and `devicePunches` each freeze `employeeName` at write time, and a punch arrives carrying
+only a PIN — so a new employee's first days, and everything written before a rename, keep
+showing a number. Resolving the name from the ID at render time fixed months of past records
+with nothing to migrate.
+
 ## 1. What this project is
 
 **Swetha's Couture — Business Management System**

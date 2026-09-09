@@ -41,6 +41,13 @@ interface AttendanceRecordsTabProps {
   periodLabel: string;
   /** Shop rules, so the edit dialog can preview what a day will pay. */
   settings: AttendanceSettings;
+  /**
+   * Who a device number belongs to, worked out now rather than read off the row.
+   *
+   * `record.employeeName` is a snapshot taken when the day was first stored, so a person
+   * whose name arrived later — or changed since — is still filed under their bare PIN.
+   */
+  resolveName?: (empCode: string, storedName?: string) => string;
 }
 
 /** '2026-08-06' -> '06 Aug 2026' */
@@ -61,7 +68,15 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
   onChanged,
   periodLabel,
   settings,
+  resolveName,
 }) => {
+  const nameOf = React.useCallback(
+    (record: Pick<AttendanceRecord, 'empCode' | 'employeeName'>) =>
+      resolveName
+        ? resolveName(record.empCode, record.employeeName)
+        : record.employeeName || record.empCode,
+    [resolveName]
+  );
   const [search, setSearch] = useState('');
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -75,12 +90,14 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
       if (employeeFilter !== 'all' && record.empCode !== employeeFilter) return false;
       if (!term) return true;
       return (
+        // Search the name that is actually on screen, not the one frozen into the row.
+        nameOf(record).toLowerCase().includes(term) ||
         (record.employeeName || '').toLowerCase().includes(term) ||
         record.empCode.toLowerCase().includes(term) ||
         record.date.includes(term)
       );
     });
-  }, [records, search, employeeFilter]);
+  }, [records, search, employeeFilter, nameOf]);
 
   /**
    * Each row with its day read as periods.
@@ -134,7 +151,7 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
 
   const handleDelete = async (record: AttendanceRecord) => {
     const accepted = await confirm({
-      title: `Delete attendance for ${record.employeeName}?`,
+      title: `Delete attendance for ${nameOf(record)}?`,
       description: `${formatDate(record.date)}. The raw punches are kept on the Punches tab, so this day can be rebuilt from them.`,
       confirmLabel: 'Delete day',
       destructive: true,
@@ -302,7 +319,7 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                     <TableRow key={record.id}>
                       <TableCell>
                         <div className="font-medium text-gray-900 dark:text-gray-100">
-                          {record.employeeName}
+                          {nameOf(record)}
                         </div>
                         <div className="text-xs text-gray-500">{record.empCode}</div>
                       </TableCell>
@@ -418,7 +435,7 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="truncate font-semibold text-gray-900 dark:text-gray-100">
-                      {record.employeeName}
+                      {nameOf(record)}
                     </p>
                     <p className="text-xs text-gray-500">
                       {record.empCode} · {formatDate(record.date)}
@@ -432,7 +449,7 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                         setEditing(record);
                         setDialogOpen(true);
                       }}
-                      aria-label={`Edit ${record.employeeName}`}
+                      aria-label={`Edit ${nameOf(record)}`}
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
@@ -441,7 +458,7 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                       variant="ghost"
                       className="text-red-600 hover:text-red-700"
                       onClick={() => handleDelete(record)}
-                      aria-label={`Delete ${record.employeeName}`}
+                      aria-label={`Delete ${nameOf(record)}`}
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>

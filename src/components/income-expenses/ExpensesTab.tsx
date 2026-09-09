@@ -57,9 +57,30 @@ interface StaffMember {
   [key: string]: any;
 }
 
+/**
+ * How many entries are drawn before the "show more" button appears.
+ *
+ * The list used to be a fixed-height box with its own scrollbar, which on a phone is a
+ * scroll trap — a flick inside it moves the list, a flick just outside moves the page, and
+ * nothing on screen marks the boundary. The box is now only present from `sm` upwards, so
+ * on a phone the page grows instead; the count has to be capped because an all-time filter
+ * is thousands of rows.
+ */
+const PAGE_SIZE = 20;
+
 const ExpensesTab = ({ dateRange, onDataChange, loading }: ExpensesTabProps) => {
   const confirm = useConfirm();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  /**
+   * This tab's own fetch, which is not the page's.
+   *
+   * The `loading` prop tracks the summary cards; this list reads inventory, every staff
+   * member's attendance and the custom expenses, and finishes several seconds later. While
+   * it ran, the tab said "No Expense Entries" and "Total: ₹0" — flatly contradicting the
+   * ₹74,005 on the card directly above it.
+   */
+  const [fetching, setFetching] = useState(true);
   const [showCategoryBreakdown, setShowCategoryBreakdown] = useState(false);
   const [expenseEntries, setExpenseEntries] = useState<ExpenseEntry[]>([]);
   const [editingEntry, setEditingEntry] = useState<ExpenseEntry | null>(null);
@@ -102,6 +123,7 @@ const ExpensesTab = ({ dateRange, onDataChange, loading }: ExpensesTabProps) => 
   };
 
   const fetchExpenseData = async () => {
+    setFetching(true);
     try {
       let expenseData: ExpenseEntry[] = [];
       
@@ -246,11 +268,15 @@ const ExpensesTab = ({ dateRange, onDataChange, loading }: ExpensesTabProps) => 
         description: "Failed to fetch expense data",
         variant: "destructive",
       });
+    } finally {
+      setFetching(false);
     }
   };
 
   useEffect(() => {
     fetchExpenseData();
+    // A new period starts at the top of its own list, not part-way down the last one's.
+    setVisibleCount(PAGE_SIZE);
   }, [dateRange]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -434,6 +460,12 @@ const ExpensesTab = ({ dateRange, onDataChange, loading }: ExpensesTabProps) => 
 
   const totalExpenses = expenseEntries.reduce((sum, entry) => sum + (entry.amount || 0), 0);
 
+  /**
+   * Only while there is genuinely nothing to show. A refresh after an edit updates the list
+   * in place rather than blanking the page the admin is reading.
+   */
+  const showSkeleton = (loading || fetching) && expenseEntries.length === 0;
+
   if (showCategoryBreakdown) {
     return (
       <CategoryBreakdown 
@@ -469,27 +501,30 @@ const ExpensesTab = ({ dateRange, onDataChange, loading }: ExpensesTabProps) => 
   return (
     <div className="space-y-6">
       {/* Add Expense Button */}
-      <div className="flex justify-between items-center">
-        <div>
-          <h2 className="text-xl font-semibold">Expense Entries</h2>
-          <p className="text-gray-600 dark:text-gray-400">Total: ₹{totalExpenses.toLocaleString()}</p>
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold sm:text-xl">Expense Entries</h2>
+          <p className="text-sm text-gray-600 dark:text-gray-400">
+            Total: {showSkeleton ? '…' : `₹${totalExpenses.toLocaleString()}`}
+          </p>
         </div>
-        <div className="flex space-x-2">
-          <Button 
-            variant="outline" 
+        {/* Two equal halves on a phone, so neither button is crushed by the other. */}
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <Button
+            variant="outline"
             onClick={() => setShowCategoryBreakdown(true)}
-            className="bg-gradient-to-r from-purple-50 to-pink-50 border-purple-200"
+            className="w-full min-w-0 border-purple-200 bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-900/20 dark:to-pink-900/20 sm:w-auto"
           >
-            <BarChart3 className="h-4 w-4 mr-2" />
-            Category Breakdown
+            <BarChart3 className="mr-2 h-4 w-4 shrink-0" />
+            <span className="truncate">Categories</span>
           </Button>
           <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
             <DialogTrigger asChild>
-              <Button 
-                className="bg-gradient-to-r from-red-600 to-pink-600"
+              <Button
+                className="w-full bg-gradient-to-r from-red-600 to-pink-600 sm:w-auto"
                 onClick={resetForm}
               >
-                <Plus className="h-4 w-4 mr-2" />
+                <Plus className="mr-2 h-4 w-4 shrink-0" />
                 Add Expense
               </Button>
             </DialogTrigger>
@@ -622,12 +657,15 @@ const ExpensesTab = ({ dateRange, onDataChange, loading }: ExpensesTabProps) => 
 
       {/* Expense Entries */}
       <Card className="border-0 shadow-md">
-        <CardHeader>
-          <CardTitle>Expense History</CardTitle>
-          <CardDescription>All expense entries including inventory, salaries, and custom expenses</CardDescription>
+        {/* Tighter on a phone — see the same note on the income list. */}
+        <CardHeader className="p-4 pb-3 sm:p-6">
+          <CardTitle className="text-base sm:text-lg">Expense History</CardTitle>
+          <CardDescription className="text-xs sm:text-sm">
+            All expense entries including inventory, salaries, and custom expenses
+          </CardDescription>
         </CardHeader>
-        <CardContent>
-          {loading ? (
+        <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0">
+          {showSkeleton ? (
             <div className="space-y-4">
               {[...Array(5)].map((_, i) => (
                 <div key={i} className="animate-pulse flex items-center space-x-4 p-4 border rounded-lg">
@@ -639,121 +677,142 @@ const ExpensesTab = ({ dateRange, onDataChange, loading }: ExpensesTabProps) => 
               ))}
             </div>
           ) : expenseEntries.length > 0 ? (
-            <div className="h-96 overflow-y-auto">
-              <div className="space-y-3 pr-2">
-                {expenseEntries.map((entry) => (
-                <div key={entry.id} className="flex items-center justify-between p-4 border rounded-lg hover:bg-gray-50 dark:bg-gray-800/50">
-                  <div className="flex items-center space-x-4 flex-1">
-                    <div className={`p-2 rounded-full ${getExpenseColor(entry.type)}`}>
-                      {getExpenseIcon(entry.type)}
-                    </div>
-                    <div className="flex-1">
-                      <div className="font-medium">
-                        {entry.type === 'inventory' ? entry.itemName : 
-                         entry.type === 'salary' ? `${entry.staffName} Salary` : 
-                         entry.expenseName || 'Expense'}
-                        {entry.importedFrom && (
-                          <span
-                            className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-normal text-violet-800 dark:bg-violet-900/40 dark:text-violet-300"
-                            title={`Imported from ${entry.importedFrom}`}
-                          >
-                            Imported
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-sm text-gray-600 flex items-center space-x-4">
-                        {entry.supplier && (
-                          <span className="flex items-center">
-                            <Tag className="h-3 w-3 mr-1" />
-                            {entry.supplier}
-                          </span>
-                        )}
-                        {entry.hours && (
-                          <span className="flex items-center">
-                            <Calendar className="h-3 w-3 mr-1" />
-                            {entry.hours}h
-                          </span>
-                        )}
-                        {entry.category && entry.type === 'custom' && (
-                          <span className="bg-gray-100 px-2 py-1 rounded text-xs">
-                            {entry.category}
-                          </span>
-                        )}
-                        {/* Payment Mode Display */}
-                        {entry.paymentMode && entry.type === 'custom' && (
-                          <span className="flex items-center">
-                            {entry.paymentMode === 'cash' && (
-                              <span className="flex items-center bg-green-100 text-green-800 px-2 py-1 rounded text-xs">
-                                <Banknote className="h-3 w-3 mr-1" />
+            <div className="space-y-3">
+              {/* Scroll box from `sm` upwards only — see PAGE_SIZE. */}
+              <div className="space-y-2.5 sm:max-h-[30rem] sm:overflow-y-auto sm:pr-2">
+                {expenseEntries.slice(0, visibleCount).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="rounded-xl border p-3 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800/50 sm:p-4"
+                  >
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:gap-3">
+                        <div className={`mt-0.5 shrink-0 rounded-full p-2 ${getExpenseColor(entry.type)}`}>
+                          {getExpenseIcon(entry.type)}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="break-words text-sm font-medium sm:text-base">
+                            {entry.type === 'inventory'
+                              ? entry.itemName
+                              : entry.type === 'salary'
+                                ? `${entry.staffName} Salary`
+                                : entry.expenseName || 'Expense'}
+                            {entry.importedFrom && (
+                              <span
+                                className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-normal text-violet-800 dark:bg-violet-900/40 dark:text-violet-300"
+                                title={`Imported from ${entry.importedFrom}`}
+                              >
+                                Imported
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600 dark:text-gray-400 sm:text-sm">
+                            {entry.supplier && (
+                              <span className="flex min-w-0 max-w-full items-center">
+                                <Tag className="mr-1 h-3 w-3 shrink-0" />
+                                <span className="truncate">{entry.supplier}</span>
+                              </span>
+                            )}
+                            {entry.hours && (
+                              <span className="flex items-center whitespace-nowrap">
+                                <Calendar className="mr-1 h-3 w-3" />
+                                {entry.hours}h
+                              </span>
+                            )}
+                            {entry.category && entry.type === 'custom' && (
+                              <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] dark:bg-gray-700">
+                                {entry.category}
+                              </span>
+                            )}
+                            {entry.type === 'custom' && entry.paymentMode === 'cash' && (
+                              <span className="flex items-center rounded bg-green-100 px-1.5 py-0.5 text-[11px] text-green-800 dark:bg-green-900/40 dark:text-green-300">
+                                <Banknote className="mr-1 h-3 w-3" />
                                 Cash
                               </span>
                             )}
-                            {entry.paymentMode === 'online' && (
-                              <span className="flex items-center bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs">
-                                <CreditCard className="h-3 w-3 mr-1" />
+                            {entry.type === 'custom' && entry.paymentMode === 'online' && (
+                              <span className="flex items-center rounded bg-blue-100 px-1.5 py-0.5 text-[11px] text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
+                                <CreditCard className="mr-1 h-3 w-3" />
                                 Online
                               </span>
                             )}
-                            {entry.paymentMode === 'split' && (
-                              <span className="flex items-center bg-purple-100 text-purple-800 px-2 py-1 rounded text-xs">
-                                <ArrowLeftRight className="h-3 w-3 mr-1" />
+                            {entry.type === 'custom' && entry.paymentMode === 'split' && (
+                              <span className="flex items-center rounded bg-purple-100 px-1.5 py-0.5 text-[11px] text-purple-800 dark:bg-purple-900/40 dark:text-purple-300">
+                                <ArrowLeftRight className="mr-1 h-3 w-3" />
                                 Split
                               </span>
                             )}
-                          </span>
-                        )}
-                        <span className="flex items-center">
-                          <Calendar className="h-3 w-3 mr-1" />
-                          {formatDate(entry.date)}
-                        </span>
-                      </div>
-                      {entry.notes && (
-                        <div className="text-xs text-gray-500 mt-1">{entry.notes}</div>
-                      )}
-                      {/* Split Payment Breakdown */}
-                      {entry.paymentMode === 'split' && entry.type === 'custom' && (
-                        <div className="text-xs text-gray-600 mt-1 flex items-center space-x-3">
-                          <span className="flex items-center">
-                            <Banknote className="h-3 w-3 mr-1 text-green-600" />
-                            Cash: ₹{(entry.cashAmount || 0).toLocaleString()}
-                          </span>
-                          <span className="flex items-center">
-                            <CreditCard className="h-3 w-3 mr-1 text-blue-600" />
-                            Online: ₹{(entry.onlineAmount || 0).toLocaleString()}
-                          </span>
+                            <span className="flex items-center whitespace-nowrap">
+                              <Calendar className="mr-1 h-3 w-3 shrink-0" />
+                              {formatDate(entry.date)}
+                            </span>
+                          </div>
+                          {entry.notes && (
+                            <div className="mt-1 break-words text-xs text-gray-500">{entry.notes}</div>
+                          )}
+                          {entry.paymentMode === 'split' && entry.type === 'custom' && (
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-400">
+                              <span className="flex items-center">
+                                <Banknote className="mr-1 h-3 w-3 text-green-600" />
+                                Cash: ₹{(entry.cashAmount || 0).toLocaleString()}
+                              </span>
+                              <span className="flex items-center">
+                                <CreditCard className="mr-1 h-3 w-3 text-blue-600" />
+                                Online: ₹{(entry.onlineAmount || 0).toLocaleString()}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center space-x-3">
-                    <div className="text-right">
-                      <div className="font-bold text-red-600">₹{entry.amount.toLocaleString()}</div>
-                      <div className="text-xs text-gray-500 capitalize">{entry.type}</div>
-                    </div>
-                    {entry.type === 'custom' && (
-                      <div className="flex space-x-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleEdit(entry)}
-                          className="h-8 w-8 p-0 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
-                        >
-                          <Edit2 className="h-3 w-3" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDelete(entry)}
-                          className="h-8 w-8 p-0 text-red-600 hover:text-red-800 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
                       </div>
-                    )}
+
+                      {/* Amount and actions share one strip below the details on a phone. */}
+                      <div className="flex items-center justify-between gap-3 border-t border-gray-100 pt-2 dark:border-gray-700 sm:justify-end sm:border-0 sm:pt-0">
+                        <div className="sm:text-right">
+                          <div className="font-bold text-red-600">
+                            ₹{entry.amount.toLocaleString()}
+                          </div>
+                          <div className="text-xs capitalize text-gray-500">{entry.type}</div>
+                        </div>
+                        {entry.type === 'custom' && (
+                          <div className="flex shrink-0 gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleEdit(entry)}
+                              aria-label={`Edit ${entry.expenseName || 'expense entry'}`}
+                              className="h-9 w-9 p-0 text-blue-600 hover:bg-blue-50 hover:text-blue-800"
+                            >
+                              <Edit2 className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleDelete(entry)}
+                              aria-label={`Delete ${entry.expenseName || 'expense entry'}`}
+                              className="h-9 w-9 p-0 text-red-600 hover:bg-red-50 hover:text-red-800"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
               </div>
+
+              {expenseEntries.length > visibleCount && (
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+                >
+                  Show {Math.min(PAGE_SIZE, expenseEntries.length - visibleCount)} more
+                  <span className="ml-1 text-gray-500">
+                    ({expenseEntries.length - visibleCount} left)
+                  </span>
+                </Button>
+              )}
             </div>
           ) : (
             <div className="text-center py-12">

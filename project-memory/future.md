@@ -11,6 +11,61 @@
 > The user will describe the developments to make. Capture each here with: goal, scope,
 > decisions made, files touched, and status. Keep newest at top.
 
+### Six-item batch: calendar, mobile finance, bank import, employee IDs, save state, attendance names — status: DONE (2026-09-09)
+
+- **Calendar closes when the mouse leaves it** (`ui/date-picker.tsx`). Opening a date field and
+  deciding not to change it used to need a second, unrelated click somewhere harmless. A
+  300 ms grace forgives a mouse clipping a corner, and re-entering cancels the close.
+  🔴 **Mouse only** — gated on `(hover: hover) and (pointer: fine)`. On a touch screen the
+  pointer "leaves" the instant a finger lifts, which would shut the calendar before the first
+  tap landed. The trigger button counts as part of the calendar for this purpose.
+- **Income & Expenses rebuilt for a phone.** Summary cards 2-up instead of four stacked; the
+  fixed-height `h-96` scroll boxes on both lists are now `sm:`-only (a nested scroller on a
+  phone is a scroll trap with an invisible boundary) with a 20-row "show more" in their place;
+  every list row is a card with the amount and actions on their own strip; `ExpensesTab` rows
+  were not responsive AT ALL before this; 9x9 tap targets; tighter card padding.
+- **🔴 Both tabs used the parent's `loading` prop, which is not their own fetch.** For ~3
+  seconds the Expenses tab said "No Expense Entries" and "Total: ₹0" directly under a card
+  reading ₹74,005 — a confident wrong answer, and most of why the page felt broken. Each tab
+  now tracks its own `fetching` and shows the skeleton until it has an answer.
+- **Bank statement import knows what is already in the books** (`utils/bankStatementMatch.ts`).
+  Every row is matched against bill payments, income and expenses on amount + date (±2 days,
+  because a UPI collection settles the next working day); matches are flagged with what they
+  duplicate and unticked, under a checkbox that is ON by default. Categories are suggested
+  from narration words this shop has filed before — the import writes the narration into
+  `notes`, so each month's decisions teach the next month's suggestions — with a short fixed
+  keyword list as the first-import fallback.
+- **🔴 The statement date parser was reading dates a month and a day wrong.**
+  `XLSX.read(…, { cellDates: true })` converts a CSV's "08/09/2026" into a Date MONTH-first,
+  so 8 September arrived as 9 August, and `toKey`'s UTC getters then took another day off it in
+  IST: 2026-08-08. The day-first parsing the file documents never ran, because by then there
+  was no text left to parse. Now `raw: true` (no `cellDates`), so text reaches
+  `parseStatementDate`; real .xls/.xlsx date cells arrive as unambiguous serials.
+  `toKeyUTC` for serials, `toKeyLocal` for parsed text, and `Math.floor` (not `round`) on the
+  serial so an evening timestamp does not become the next day.
+- **Employees are listed in fingerprint-ID order with the ID on the row** (`Staff.tsx`,
+  `attendanceStore.fetchEmployees`). Creation order meant nothing to anyone looking for a
+  person; the shop says "number 4", so 4 is what the row is labelled with. Numeric compare so
+  2 sorts before 10; lettered codes next; no ID at all goes last, alphabetically.
+- **Add Employee shows it is saving and cannot be pressed twice.** Several round trips (login,
+  staff doc, attendance mirror) ran with the button looking idle, and a second press made a
+  second employee. `saving` disables both buttons, shows "Adding…", guards `handleSubmit`
+  re-entry (Enter in any field submits too) and blocks the dialog from being closed mid-write.
+- **Attendance names are resolved from the ID at render time**
+  (`utils/attendance/employeeNames.ts`). 🔴 `attendanceRecords.employeeName` and
+  `devicePunches.employeeName` are SNAPSHOTS written when the row was stored — a punch carries
+  a PIN and no name, so anyone's first days are stamped with their number forever, and a later
+  rename fixes only the employee record. `buildNameResolver` prefers the linked staff name
+  (an admin typed it), then the attendance employee's own, then the row's, then the code;
+  `withResolvedNames` rewrites the list Payroll and the exports read.
+- **Verified in Chrome against the live project** (Playwright, admin login): calendar
+  open/leave/slip-back including inside a modal dialog; no horizontal overflow and no
+  sub-32px tap targets at 390x844; a CSV built from a real bill payment was flagged
+  "Already recorded as a bill payment: Bill383 — Mrs Dr.Chandini", unticked, and the button
+  dropped to "Import 3 entries", with the master checkbox restoring it; employees listed
+  #2…#9; 8 resolver cases pass; one throwaway employee created and deleted, with a double
+  press producing exactly one row.
+
 ### Fingerprint device → our own endpoint (ZKTeco K40 Pro) — status: WORKING on LAN; needs a plain-HTTP front door for production (2026-08-10)
 - **Goal:** every thumb press lands in our own Firestore within seconds, viewable from anywhere,
   with no dependence on the reseller's ZKBio Time Cloud tenant.

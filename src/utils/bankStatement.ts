@@ -53,13 +53,15 @@ function findColumn(header: unknown[], keys: string[]): number {
  */
 export function parseStatementDate(value: unknown): string {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return toKey(value);
+    return toKeyLocal(value);
   }
 
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
     const excelEpoch = Date.UTC(1899, 11, 30);
-    const date = new Date(excelEpoch + Math.round(value) * 86400000);
-    return Number.isNaN(date.getTime()) ? '' : toKey(date);
+    // Floor, not round: a serial carrying a time of day (45000.75 = six in the evening)
+    // would otherwise be rounded up into the following day.
+    const date = new Date(excelEpoch + Math.floor(value) * 86400000);
+    return Number.isNaN(date.getTime()) ? '' : toKeyUTC(date);
   }
 
   const text = String(value ?? '').trim();
@@ -83,13 +85,32 @@ export function parseStatementDate(value: unknown): string {
 
   // 5-Sep-2026 and friends.
   const parsed = new Date(text);
-  return Number.isNaN(parsed.getTime()) ? '' : toKey(parsed);
+  return Number.isNaN(parsed.getTime()) ? '' : toKeyLocal(parsed);
 }
 
-function toKey(date: Date): string {
+/**
+ * The day an Excel serial number means. Serials are counted from a fixed epoch with no
+ * timezone in them at all, so the arithmetic and the reading both stay in UTC.
+ */
+function toKeyUTC(date: Date): string {
   const year = date.getUTCFullYear();
   const month = String(date.getUTCMonth() + 1).padStart(2, '0');
   const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * The day a parsed date TEXT means.
+ *
+ * `new Date('5-Sep-2026')` is local midnight, and reading local midnight through UTC
+ * getters returns the previous day everywhere east of Greenwich — in India, every date on
+ * every statement moved back one day. Text is read in the reader's own timezone, which is
+ * the one the statement was printed in.
+ */
+function toKeyLocal(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
 
@@ -118,7 +139,18 @@ export interface ParseResult {
 export function parseBankStatement(data: ArrayBuffer, fileName: string): ParseResult {
   let sheet: unknown[][];
   try {
-    const book = XLSX.read(data, { type: 'array', cellDates: true });
+    /*
+     * `raw: true`, and deliberately NOT `cellDates`.
+     *
+     * Left to itself the reader converts a CSV's "08/09/2026" into a Date — reading it
+     * MONTH first, because that is the convention it defaults to. An Indian statement's
+     * 8 September then arrived as 9 August, and the day-first parsing below never ran,
+     * because by then there was no text left to parse. Keeping the cell as text is what
+     * puts `parseStatementDate` — which knows which convention this shop's banks use — back
+     * in charge. Real .xls/.xlsx date cells are unaffected: they carry a numeric serial,
+     * which has no ambiguity in it and is converted through the Excel epoch below.
+     */
+    const book = XLSX.read(data, { type: 'array', raw: true });
     const first = book.SheetNames[0];
     if (!first) return { rows: [], skipped: 0, error: 'That file has no sheets in it.' };
     sheet = XLSX.utils.sheet_to_json(book.Sheets[first], { header: 1, raw: true, defval: '' });

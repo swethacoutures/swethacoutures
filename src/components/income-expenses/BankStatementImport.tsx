@@ -33,11 +33,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Upload, FileSpreadsheet, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
-import { addDoc, collection, Timestamp } from 'firebase/firestore';
+import { Upload, FileSpreadsheet, ArrowDownLeft, ArrowUpRight, Loader2, Sparkles, ShieldCheck } from 'lucide-react';
+import { addDoc, collection, getDocs, Timestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
 import { parseBankStatement, type StatementRow } from '@/utils/bankStatement';
+import { getPaymentRecords } from '@/utils/billingUtils';
+import {
+  buildBooksIndex,
+  findExistingEntry,
+  suggestCategory,
+  type BooksIndex,
+  type CategorySuggestion,
+  type ExistingMatch,
+} from '@/utils/bankStatementMatch';
+import CategoryInput from '@/components/CategoryInput';
 
 /** A statement row plus the details the admin fills in before it can be saved. */
 interface DraftRow extends StatementRow {
@@ -45,7 +55,18 @@ interface DraftRow extends StatementRow {
   name: string;
   category: string;
   paymentMode: 'cash' | 'online';
+  /** Set when this row looks like money the books already have. */
+  existing?: ExistingMatch | null;
+  /** Why the category box was filled in, so the guess can be judged rather than trusted. */
+  suggestion?: CategorySuggestion | null;
 }
+
+/** Plain-words version of where a duplicate was found. */
+const MATCH_SOURCE_LABEL: Record<ExistingMatch['source'], string> = {
+  bill: 'a bill payment',
+  income: 'an income entry',
+  expense: 'an expense entry',
+};
 
 interface BankStatementImportProps {
   open: boolean;
@@ -67,6 +88,14 @@ const BankStatementImport: React.FC<BankStatementImportProps> = ({
   const [importing, setImporting] = useState(false);
   /** Typed once at the top and applied to every row that has no category of its own. */
   const [bulkCategory, setBulkCategory] = useState('');
+  /**
+   * Leave out the rows the books already contain. On by default: importing a payment that
+   * was already recorded on a bill is the one mistake this screen can make that nobody
+   * notices, because both copies look perfectly legitimate on their own.
+   */
+  const [excludeBooked, setExcludeBooked] = useState(true);
+  /** True while the existing income, expenses and bills are being read for comparison. */
+  const [checking, setChecking] = useState(false);
 
   const reset = () => {
     setFileName('');
@@ -74,7 +103,46 @@ const BankStatementImport: React.FC<BankStatementImportProps> = ({
     setSkipped(0);
     setError('');
     setBulkCategory('');
+    setExcludeBooked(true);
     if (fileInput.current) fileInput.current.value = '';
+  };
+
+  /**
+   * Everything already recorded, read once per file.
+   *
+   * Read here rather than when the dialog opens because until a file has been parsed there
+   * is nothing to compare against, and this is three whole-collection reads — worth doing
+   * exactly once, at the moment it earns its keep.
+   */
+  const loadBooks = async (): Promise<BooksIndex> => {
+    const [billsSnapshot, incomeSnapshot, expensesSnapshot] = await Promise.all([
+      getDocs(collection(db, 'bills')),
+      getDocs(collection(db, 'income')),
+      getDocs(collection(db, 'expenses')),
+    ]);
+
+    const billPayments: { date: unknown; amount: number; label: string }[] = [];
+    billsSnapshot.docs.forEach((snap) => {
+      const data = snap.data() as Record<string, unknown>;
+      const billNumber = String(data.billId || snap.id);
+      const customer = String(data.customerName || 'Customer');
+      // One row per payment received: a bill settled in instalments reaches the bank as
+      // several credits, and matching against the bill's total would recognise none of them.
+      getPaymentRecords({ id: snap.id, ...data } as any).forEach((record) => {
+        if (!record.amount) return;
+        billPayments.push({
+          date: record.paymentDate || data.date || data.createdAt,
+          amount: record.amount,
+          label: `${billNumber} — ${customer}`,
+        });
+      });
+    });
+
+    return buildBooksIndex({
+      billPayments,
+      income: incomeSnapshot.docs.map((snap) => snap.data() as Record<string, unknown>),
+      expenses: expensesSnapshot.docs.map((snap) => snap.data() as Record<string, unknown>),
+    });
   };
 
   const handleFile = async (file: File) => {
@@ -94,16 +162,53 @@ const BankStatementImport: React.FC<BankStatementImportProps> = ({
 
     setFileName(file.name);
     setSkipped(result.skipped);
-    setRows(
-      result.rows.map((row) => ({
-        ...row,
-        include: true,
-        // The bank's own narration is the best first guess at what this was.
-        name: row.description || (row.direction === 'credit' ? 'Bank credit' : 'Bank debit'),
-        category: '',
-        paymentMode: 'online',
-      }))
-    );
+
+    // Show the rows immediately; the books are read straight after and fold their answers
+    // in. A slow Firestore read must not stand between choosing a file and seeing it.
+    const drafts: DraftRow[] = result.rows.map((row) => ({
+      ...row,
+      include: true,
+      // The bank's own narration is the best first guess at what this was.
+      name: row.description || (row.direction === 'credit' ? 'Bank credit' : 'Bank debit'),
+      category: '',
+      paymentMode: 'online',
+    }));
+    setRows(drafts);
+
+    setChecking(true);
+    try {
+      const books = await loadBooks();
+      setRows(
+        drafts.map((row) => {
+          const existing = findExistingEntry(row, books);
+          const suggestion = suggestCategory(row, books);
+          return {
+            ...row,
+            existing,
+            suggestion,
+            // Filled in rather than merely hinted at: a placeholder is easy to miss and
+            // would then be applied at import without ever having been looked at.
+            category: suggestion?.category || '',
+            // Anything already in the books starts unticked. `excludeBooked` resets to true
+            // with every file, so this is always the state the checkbox is describing.
+            include: !existing,
+          };
+        })
+      );
+    } catch (checkError) {
+      // A failed comparison must not block the import — it only means the duplicate
+      // warnings are unavailable, which is worth saying out loud rather than hiding.
+      console.error('Could not read the existing entries', checkError);
+      toast({
+        title: 'Could not check for duplicates',
+        description:
+          'The rows are still importable, but they have not been compared against what is ' +
+          'already recorded. Check the dates and amounts yourself before importing.',
+        variant: 'destructive',
+      });
+    } finally {
+      setChecking(false);
+    }
   };
 
   const update = (id: string, patch: Partial<DraftRow>) =>
@@ -117,6 +222,21 @@ const BankStatementImport: React.FC<BankStatementImportProps> = ({
     }),
     [selected]
   );
+  const bookedCount = useMemo(() => rows.filter((row) => row.existing).length, [rows]);
+
+  /**
+   * Ticks or unticks every row the books already contain, in one go.
+   *
+   * Only the flagged rows are touched — a row the admin has deliberately unticked for some
+   * other reason stays unticked, because a bulk control that silently undoes individual
+   * decisions is worse than no bulk control at all.
+   */
+  const applyExcludeBooked = (exclude: boolean) => {
+    setExcludeBooked(exclude);
+    setRows((current) =>
+      current.map((row) => (row.existing ? { ...row, include: !exclude } : row))
+    );
+  };
 
   const handleImport = async () => {
     if (selected.length === 0) {
@@ -233,33 +353,74 @@ const BankStatementImport: React.FC<BankStatementImportProps> = ({
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap items-end gap-3 border-b border-gray-200 pb-3 dark:border-gray-800">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-gray-900 dark:text-gray-100">
-                  {fileName}
-                </p>
-                <p className="text-xs text-gray-500">
-                  {rows.length} transaction{rows.length === 1 ? '' : 's'} ·{' '}
-                  {totals.credits} income · {totals.debits} expense
-                  {skipped > 0 ? ` · ${skipped} row(s) skipped` : ''}
-                </p>
+            <div className="space-y-3 border-b border-gray-200 pb-3 dark:border-gray-800">
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-gray-900 dark:text-gray-100">
+                    {fileName}
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    {rows.length} transaction{rows.length === 1 ? '' : 's'} ·{' '}
+                    {totals.credits} income · {totals.debits} expense
+                    {skipped > 0 ? ` · ${skipped} row(s) skipped` : ''}
+                  </p>
+                </div>
+                {/* Side by side even on a phone: two full-width rows of controls here cost
+                    the review list — the part that actually needs the room — a whole row. */}
+                <div className="flex w-full items-end gap-2 sm:w-auto">
+                  <div className="min-w-0 flex-1 sm:w-44 sm:flex-none">
+                    <Label htmlFor="bulkCategory" className="text-xs">
+                      Category for all
+                    </Label>
+                    <Input
+                      id="bulkCategory"
+                      value={bulkCategory}
+                      onChange={(event) => setBulkCategory(event.target.value)}
+                      placeholder="e.g. Bank"
+                      className="mt-1 h-8"
+                    />
+                  </div>
+                  <Button variant="outline" size="sm" onClick={reset} className="shrink-0">
+                    <Upload className="mr-1.5 h-3.5 w-3.5" />
+                    Different file
+                  </Button>
+                </div>
               </div>
-              <div className="w-44">
-                <Label htmlFor="bulkCategory" className="text-xs">
-                  Category for all
-                </Label>
-                <Input
-                  id="bulkCategory"
-                  value={bulkCategory}
-                  onChange={(event) => setBulkCategory(event.target.value)}
-                  placeholder="e.g. Bank"
-                  className="mt-1 h-8"
-                />
-              </div>
-              <Button variant="outline" size="sm" onClick={reset}>
-                <Upload className="mr-1.5 h-3.5 w-3.5" />
-                Different file
-              </Button>
+
+              {/* What the books already know about this file. */}
+              {checking ? (
+                <p className="flex items-center gap-2 text-xs text-gray-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Checking these against your bills, income and expenses…
+                </p>
+              ) : (
+                <label
+                  className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 ${
+                    bookedCount > 0
+                      ? 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30'
+                      : 'border-gray-200 dark:border-gray-800'
+                  }`}
+                >
+                  <Checkbox
+                    checked={excludeBooked}
+                    onCheckedChange={(checked) => applyExcludeBooked(checked === true)}
+                    className="mt-0.5"
+                  />
+                  <span className="min-w-0 text-xs">
+                    <span className="flex items-center gap-1.5 font-medium text-gray-900 dark:text-gray-100">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      Leave out transactions already recorded
+                    </span>
+                    <span className="mt-0.5 block text-gray-600 dark:text-gray-400">
+                      {bookedCount > 0
+                        ? `${bookedCount} of these ${bookedCount === 1 ? 'matches a' : 'match'} bill payment${
+                            bookedCount === 1 ? '' : 's'
+                          } or entr${bookedCount === 1 ? 'y' : 'ies'} you already have — same amount, same date. Importing them would count that money twice.`
+                        : 'Nothing on this statement matches an existing bill payment or entry.'}
+                    </span>
+                  </span>
+                </label>
+              )}
             </div>
 
             {/* One editable card per transaction — readable on a phone as well as a laptop. */}
@@ -305,8 +466,21 @@ const BankStatementImport: React.FC<BankStatementImportProps> = ({
                         </div>
 
                         {row.description && (
-                          <p className="truncate text-xs text-gray-500" title={row.description}>
+                          <p className="text-xs text-gray-500" title={row.description}>
                             {row.description}
+                          </p>
+                        )}
+
+                        {/* Already in the books — said on the row itself, not only in the
+                            count at the top, because this is the row that must not be
+                            ticked back on by accident. */}
+                        {row.existing && (
+                          <p className="flex flex-wrap items-center gap-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                            <ShieldCheck className="h-3 w-3 shrink-0" />
+                            Already recorded as {MATCH_SOURCE_LABEL[row.existing.source]}:{' '}
+                            <b className="font-semibold">{row.existing.label}</b>
+                            {row.existing.dayGap > 0 &&
+                              ` (${row.existing.dayGap} day${row.existing.dayGap === 1 ? '' : 's'} apart)`}
                           </p>
                         )}
 
@@ -317,11 +491,11 @@ const BankStatementImport: React.FC<BankStatementImportProps> = ({
                             placeholder={row.direction === 'credit' ? 'Source name' : 'Expense name'}
                             className="h-8 text-sm"
                           />
-                          <Input
+                          <CategoryInput
                             value={row.category}
-                            onChange={(event) => update(row.id, { category: event.target.value })}
+                            onChange={(value) => update(row.id, { category: value })}
+                            type={row.direction === 'credit' ? 'income' : 'expense'}
                             placeholder={bulkCategory || 'Category'}
-                            className="h-8 text-sm"
                           />
                           <Select
                             value={row.paymentMode}
@@ -338,6 +512,15 @@ const BankStatementImport: React.FC<BankStatementImportProps> = ({
                             </SelectContent>
                           </Select>
                         </div>
+
+                        {/* Why the category box was filled in. A suggestion the admin can
+                            see the reasoning for is one they can overrule confidently. */}
+                        {row.suggestion && row.category === row.suggestion.category && (
+                          <p className="flex items-center gap-1 text-[11px] text-violet-700 dark:text-violet-300">
+                            <Sparkles className="h-3 w-3 shrink-0" />
+                            Suggested category — {row.suggestion.reason}
+                          </p>
+                        )}
                       </div>
                     </div>
                   </div>

@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/date-picker';
-import { Plus, Users, Clock, CheckCircle, Search, Edit, Trash2, Phone, MessageCircle, Filter, X, UserCheck, Fingerprint, Wallet, CalendarClock } from 'lucide-react';
+import { Plus, Users, Clock, CheckCircle, Search, Edit, Trash2, Phone, MessageCircle, Filter, X, UserCheck, Fingerprint, Wallet, CalendarClock, Loader2, Hash } from 'lucide-react';
 import { collection, addDoc, getDocs, updateDoc, deleteDoc, doc, serverTimestamp, query, orderBy, where, onSnapshot } from 'firebase/firestore';
 import { createLoginForOtherUser, db } from '@/lib/firebase';
 import { toast } from '@/hooks/use-toast';
@@ -85,6 +85,65 @@ const PAY_BASIS = {
   },
 } as const;
 
+/**
+ * The employee's own ID — the number the fingerprint device knows them by.
+ *
+ * It is the number the shop says out loud ("number 4 hasn't come in"), so it is what the
+ * list is ordered by and what each row is labelled with. Stored as a string because the
+ * device's PIN is a string; read as a number here so 2 sorts before 10 instead of after it.
+ */
+const employeeId = (member: { attendanceEmpCode?: string }) =>
+  (member.attendanceEmpCode || '').trim();
+
+/**
+ * Orders the list the way the shop counts: 1, 2, 3 … then any lettered codes, then anyone
+ * who has not been given a number yet, alphabetically. Creation order — the previous
+ * ordering — is meaningless to anyone looking for a particular person.
+ */
+const byEmployeeId = (
+  a: { attendanceEmpCode?: string; name?: string },
+  b: { attendanceEmpCode?: string; name?: string }
+) => {
+  const codeA = employeeId(a);
+  const codeB = employeeId(b);
+  if (codeA && codeB) {
+    const numA = Number(codeA);
+    const numB = Number(codeB);
+    const aIsNumber = codeA !== '' && Number.isFinite(numA);
+    const bIsNumber = codeB !== '' && Number.isFinite(numB);
+    if (aIsNumber && bIsNumber) return numA - numB;
+    if (aIsNumber) return -1;
+    if (bIsNumber) return 1;
+    return codeA.localeCompare(codeB);
+  }
+  if (codeA) return -1;
+  if (codeB) return 1;
+  return (a.name || '').localeCompare(b.name || '');
+};
+
+/** The ID badge shown on every employee row, including when there is not one yet. */
+const EmployeeIdBadge: React.FC<{ code?: string }> = ({ code }) => {
+  const trimmed = (code || '').trim();
+  return (
+    <Badge
+      variant="outline"
+      className={
+        trimmed
+          ? 'shrink-0 gap-0.5 border-blue-200 bg-blue-50 px-1.5 py-0 font-mono text-[11px] text-blue-700 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300'
+          : 'shrink-0 gap-0.5 border-dashed px-1.5 py-0 text-[11px] text-gray-400'
+      }
+      title={
+        trimmed
+          ? `Fingerprint device number ${trimmed}`
+          : 'No fingerprint device number yet — set it in Edit'
+      }
+    >
+      <Hash className="h-2.5 w-2.5" />
+      {trimmed || 'No ID'}
+    </Badge>
+  );
+};
+
 const Staff = () => {
   const { userData } = useAuth();
   const navigate = useNavigate();
@@ -99,6 +158,16 @@ const Staff = () => {
   const [departments, setDepartments] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  /**
+   * True from the moment Save is pressed until the write has finished.
+   *
+   * Saving an employee is several round trips — the login, the staff document, the mirror
+   * onto attendance — and until this existed the button looked idle for every one of them.
+   * An admin who pressed it again got a second employee, identical to the first, and the
+   * duplicate had to be hunted down afterwards. The button now says what it is doing and
+   * refuses to be pressed twice.
+   */
+  const [saving, setSaving] = useState(false);
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [showFilters, setShowFilters] = useState(false);
@@ -394,6 +463,10 @@ const Staff = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // A second press while the first save is still in flight is the duplicate-employee
+    // bug. Guarded here as well as on the button, because Enter in any field submits too.
+    if (saving) return;
+    setSaving(true);
     try {
       // Generate password if not provided
       const password = formData.password || Math.random().toString(36).slice(-8);
@@ -526,6 +599,8 @@ const Staff = () => {
         description: "Failed to save employee",
         variant: "destructive",
       });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -678,11 +753,14 @@ const Staff = () => {
     return <LoadingSpinner type="page" />;
   }
 
-  const filteredStaff = staff.filter(member =>
-    (member?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (member?.role || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (member?.department || '').toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredStaff = staff
+    .filter(member =>
+      (member?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (member?.role || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (member?.department || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (member?.attendanceEmpCode || '').toLowerCase().includes(searchTerm.toLowerCase())
+    )
+    .sort(byEmployeeId);
 
   const activeStaff = staff.filter(member => member?.status === 'active').length;
   const totalStaff = staff.length;
@@ -702,7 +780,15 @@ const Staff = () => {
               Team, pay basis and salary payable from attendance — {formatMonthLabel(periodKey)}
             </p>
           </div>
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+        <Dialog
+          open={isDialogOpen}
+          onOpenChange={(next) => {
+            // Closing the dialog while the write is in flight hides the only feedback the
+            // admin has that anything is happening, and invites a second attempt.
+            if (saving) return;
+            setIsDialogOpen(next);
+          }}
+        >
           <DialogTrigger asChild>
             <Button 
               className="btn-responsive w-full md:w-auto bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 dark:from-blue-500 dark:to-purple-500 dark:hover:from-blue-600 dark:hover:to-purple-600 shadow-lg hover:shadow-xl transition-all duration-200"
@@ -1080,11 +1166,28 @@ const Staff = () => {
               </FormSection>
 
               <div className="responsive-actions">
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)} className="btn-responsive">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsDialogOpen(false)}
+                  className="btn-responsive"
+                  disabled={saving}
+                >
                   Cancel
                 </Button>
-                <Button type="submit" className="btn-responsive bg-gradient-to-r from-blue-600 to-purple-600">
-                  {editingStaff ? 'Update Employee' : 'Add Employee'}
+                <Button
+                  type="submit"
+                  className="btn-responsive bg-gradient-to-r from-blue-600 to-purple-600"
+                  disabled={saving}
+                >
+                  {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  {saving
+                    ? editingStaff
+                      ? 'Updating…'
+                      : 'Adding…'
+                    : editingStaff
+                      ? 'Update Employee'
+                      : 'Add Employee'}
                 </Button>
               </div>
             </form>
@@ -1154,7 +1257,7 @@ const Staff = () => {
         <div className="relative flex-1">
           <Search className="absolute left-2 sm:left-3 top-2.5 sm:top-3 h-3 w-3 sm:h-4 sm:w-4 text-gray-400 dark:text-gray-500 dark:text-gray-400" />
           <Input
-            placeholder="Search employees..."
+            placeholder="Search by ID, name, role or department..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="pl-8 sm:pl-10 responsive-text-sm h-8 sm:h-10 bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-900 dark:text-gray-100 placeholder:text-gray-500 dark:placeholder:text-gray-400"
@@ -1218,7 +1321,9 @@ const Staff = () => {
       <Card className="border-0 shadow-md bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700">
         <CardHeader>
           <CardTitle className="text-gray-900 dark:text-gray-100">Employees</CardTitle>
-          <CardDescription className="text-gray-600 dark:text-gray-400">Manage your team members</CardDescription>
+          <CardDescription className="text-gray-600 dark:text-gray-400">
+            In fingerprint ID order. Anyone without an ID yet is listed last.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {filteredStaff.length > 0 ? (
@@ -1241,7 +1346,8 @@ const Staff = () => {
                     >
                       <div className="flex items-center space-x-4">
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <EmployeeIdBadge code={member.attendanceEmpCode} />
                             <h3 className="font-semibold text-gray-900 dark:text-gray-100">{member.name || 'Unknown'}</h3>
                             <UserCheck className="h-4 w-4 text-blue-600 dark:text-blue-400" />
                           </div>
@@ -1321,8 +1427,9 @@ const Staff = () => {
                     }}
                   >
                     <div className="flex justify-between items-start">
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <EmployeeIdBadge code={member.attendanceEmpCode} />
                           <h3 className="font-semibold text-gray-900 dark:text-gray-100">{member.name || 'Unknown'}</h3>
                           <UserCheck className="h-4 w-4 text-blue-600 dark:text-blue-400" />
                         </div>

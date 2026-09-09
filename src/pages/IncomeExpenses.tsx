@@ -130,65 +130,78 @@ const IncomeExpenses = () => {
   return (
     <div className="mobile-page-layout">
       <div className="mobile-page-wrapper container-responsive space-y-4 sm:space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-4">
+      {/* Header — the upload button lives here rather than in a row of its own, which on a
+          phone cost a whole line of screen to hold one right-aligned button. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900 dark:text-gray-100">Income &amp; Expenses</h1>
-          <p className="text-sm sm:text-base text-gray-600 dark:text-gray-400">
+          <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100 sm:text-2xl lg:text-3xl">
+            Income &amp; Expenses
+          </h1>
+          <p className="text-sm text-gray-600 dark:text-gray-400 sm:text-base">
             Income counts money actually <b>collected</b>, not billed
           </p>
         </div>
+        <Button
+          variant="outline"
+          onClick={() => setImportOpen(true)}
+          className="w-full shrink-0 sm:w-auto"
+        >
+          <Upload className="mr-2 h-4 w-4" />
+          Upload bank statement
+        </Button>
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+      {/* Two up on a phone rather than four stacked: the four figures are meant to be read
+          against each other, and stacked they were four screens apart. */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
         <Card className="border-0 shadow-md">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400">Income Collected</CardTitle>
+          <CardHeader className="flex flex-row items-start justify-between gap-1 space-y-0 p-3 pb-1 sm:p-6 sm:pb-2">
+            <CardTitle className="text-xs font-medium leading-tight text-gray-600 dark:text-gray-400 sm:text-sm">Income Collected</CardTitle>
             <TrendingUp className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-green-600" />
           </CardHeader>
-          <CardContent>
-            <div className="text-xl sm:text-2xl font-bold text-green-600 break-words">₹{financialData.totalIncome.toLocaleString()}</div>
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Cash in hand + online received</p>
+          <CardContent className="p-3 pt-0 sm:p-6 sm:pt-0">
+            <div className="text-lg font-bold sm:text-2xl text-green-600 break-words">₹{financialData.totalIncome.toLocaleString()}</div>
+            <p className="mt-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400 sm:text-xs">Cash in hand + online received</p>
           </CardContent>
         </Card>
 
         <Card className="border-0 shadow-md">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400">Yet to Collect</CardTitle>
+          <CardHeader className="flex flex-row items-start justify-between gap-1 space-y-0 p-3 pb-1 sm:p-6 sm:pb-2">
+            <CardTitle className="text-xs font-medium leading-tight text-gray-600 dark:text-gray-400 sm:text-sm">Yet to Collect</CardTitle>
             <HandCoins className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-amber-600" />
           </CardHeader>
-          <CardContent>
-            <div className="text-xl sm:text-2xl font-bold text-amber-600 break-words">₹{financialData.uncollected.toLocaleString()}</div>
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <CardContent className="p-3 pt-0 sm:p-6 sm:pt-0">
+            <div className="text-lg font-bold sm:text-2xl text-amber-600 break-words">₹{financialData.uncollected.toLocaleString()}</div>
+            <p className="mt-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400 sm:text-xs">
               Billed ₹{financialData.totalBilling.toLocaleString()} in this period
             </p>
           </CardContent>
         </Card>
 
         <Card className="border-0 shadow-md">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400">Total Expenses</CardTitle>
+          <CardHeader className="flex flex-row items-start justify-between gap-1 space-y-0 p-3 pb-1 sm:p-6 sm:pb-2">
+            <CardTitle className="text-xs font-medium leading-tight text-gray-600 dark:text-gray-400 sm:text-sm">Total Expenses</CardTitle>
             <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-red-600" />
           </CardHeader>
-          <CardContent>
-            <div className="text-xl sm:text-2xl font-bold text-red-600 break-words">₹{financialData.totalExpenses.toLocaleString()}</div>
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Materials, salaries &amp; custom</p>
+          <CardContent className="p-3 pt-0 sm:p-6 sm:pt-0">
+            <div className="text-lg font-bold sm:text-2xl text-red-600 break-words">₹{financialData.totalExpenses.toLocaleString()}</div>
+            <p className="mt-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400 sm:text-xs">Materials, salaries &amp; custom</p>
           </CardContent>
         </Card>
 
         <Card className="border-0 shadow-md">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs sm:text-sm font-medium text-gray-600 dark:text-gray-400">Net Profit</CardTitle>
+          <CardHeader className="flex flex-row items-start justify-between gap-1 space-y-0 p-3 pb-1 sm:p-6 sm:pb-2">
+            <CardTitle className="text-xs font-medium leading-tight text-gray-600 dark:text-gray-400 sm:text-sm">Net Profit</CardTitle>
             <BarChart3 className="h-4 w-4 sm:h-5 sm:w-5 shrink-0 text-purple-600" />
           </CardHeader>
-          <CardContent>
-            <div className={`text-xl sm:text-2xl font-bold break-words ${financialData.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+          <CardContent className="p-3 pt-0 sm:p-6 sm:pt-0">
+            <div className={`text-lg font-bold break-words sm:text-2xl ${financialData.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
               {financialData.netProfit < 0
                 ? `-₹${Math.abs(financialData.netProfit).toLocaleString()}`
                 : `₹${financialData.netProfit.toLocaleString()}`}
             </div>
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Collected income − expenses</p>
+            <p className="mt-1 text-[11px] leading-snug text-gray-500 dark:text-gray-400 sm:text-xs">Collected income − expenses</p>
           </CardContent>
         </Card>
       </div>
@@ -269,13 +282,6 @@ const IncomeExpenses = () => {
       </Card>
 
       {/* Bank statement import — the one place a whole month arrives at once. */}
-      <div className="flex justify-end">
-        <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-          <Upload className="mr-2 h-4 w-4" />
-          Upload bank statement
-        </Button>
-      </div>
-
       <BankStatementImport
         open={importOpen}
         onOpenChange={setImportOpen}
@@ -284,15 +290,17 @@ const IncomeExpenses = () => {
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4 sm:space-y-6">
-        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto gap-1">
-          <TabsTrigger value="income" className="text-xs sm:text-sm">Income</TabsTrigger>
-          <TabsTrigger value="expenses" className="text-xs sm:text-sm">Expenses</TabsTrigger>
-          <TabsTrigger value="tracking" className="text-xs sm:text-sm">
-            <BarChart3 className="h-4 w-4 mr-1 sm:mr-2" />
+        {/* Four full-width targets in a 2x2 block on a phone. `py-2` is the difference
+            between a tab you can hit with a thumb and one you have to aim at. */}
+        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4">
+          <TabsTrigger value="income" className="py-2 text-xs sm:text-sm">Income</TabsTrigger>
+          <TabsTrigger value="expenses" className="py-2 text-xs sm:text-sm">Expenses</TabsTrigger>
+          <TabsTrigger value="tracking" className="py-2 text-xs sm:text-sm">
+            <BarChart3 className="mr-1 h-4 w-4 sm:mr-2" />
             Tracking
           </TabsTrigger>
-          <TabsTrigger value="accounts" className="text-xs sm:text-sm">
-            <Calculator className="h-4 w-4 mr-1 sm:mr-2" />
+          <TabsTrigger value="accounts" className="py-2 text-xs sm:text-sm">
+            <Calculator className="mr-1 h-4 w-4 sm:mr-2" />
             Accounts
           </TabsTrigger>
         </TabsList>
@@ -314,7 +322,7 @@ const IncomeExpenses = () => {
         </TabsContent>
 
         <TabsContent value="tracking" className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
             <Card className="border-0 shadow-md">
               <CardHeader>
                 <CardTitle className="flex items-center">

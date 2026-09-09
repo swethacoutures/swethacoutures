@@ -1,7 +1,46 @@
 # PRESENT — Current State of the System
 
 > Snapshot of how the app is built and what exists RIGHT NOW.
-> Last verified: 2026-08-14.
+> Last verified: 2026-09-09.
+
+## 0aaaaa. 2026-09-09 — finance on a phone, bank-import matching, employee IDs
+
+- **`ui/date-picker.tsx` closes the calendar when the mouse leaves it**, after a 300 ms
+  grace that re-entering cancels. Gated on `(hover: hover) and (pointer: fine)` — on touch,
+  a leave fires the instant a finger lifts. The trigger button counts as part of the panel.
+  Every screen using `DatePicker` gets this.
+- **Income & Expenses is built for a phone now.** Summary cards are 2-up; the lists have no
+  nested scroller below `sm` (a 20-row "show more" instead of `h-96 overflow-y-auto`); each
+  entry is a card with its amount and buttons on their own strip. `ExpensesTab` rows had no
+  responsive markup at all before this.
+- **🔴 Each finance tab tracks its OWN fetch (`fetching`), not the page's `loading` prop.**
+  The prop belongs to the summary cards, which finish first; trusting it made the Expenses
+  tab announce "No Expense Entries · Total ₹0" for about three seconds under a card saying
+  ₹74,005. The skeleton now shows until the tab itself has an answer.
+- **`utils/bankStatementMatch.ts` is the memory behind the bank import.** It indexes bill
+  payments, income and expenses for duplicate detection (amount + date within 2 days, since a
+  UPI collection settles the next working day) and learns category choices from narration
+  words. The import writes the narration into `notes`, which is what makes the learning
+  compound month over month. `BankStatementImport` reads all three collections once per file,
+  flags and unticks matches under a default-on checkbox, and pre-fills each category with its
+  reason stated beside it.
+- **🔴 `parseBankStatement` must NOT use `cellDates`.** SheetJS reads a CSV's "08/09/2026"
+  month-first, so an Indian statement's 8 September became 9 August, and UTC getters took a
+  further day off in IST. `raw: true` keeps the text so `parseStatementDate` (day-first, as
+  documented) actually runs. `toKeyUTC` is for Excel serials, `toKeyLocal` for parsed text —
+  mixing them is what caused the off-by-one.
+- **Employees (`/employees`) list in fingerprint-ID order, with `#<id>` on each row**, numeric
+  compare, unassigned last. `attendanceStore.fetchEmployees` sorts by code too, so the
+  Attendance tab agrees. Search matches the ID as well.
+- **Add Employee has a `saving` state**: both buttons disabled, "Adding…", `handleSubmit`
+  guarded against re-entry, and the dialog cannot be dismissed mid-write. This is what stops
+  the duplicate employees a second press used to create.
+- **🔴 Attendance names are resolved from the ID at render time**
+  (`utils/attendance/employeeNames.ts`, wired in `Attendance.tsx`). The `employeeName` on a
+  record or a punch is a snapshot from when the row was written, and a punch carries only a
+  PIN — so first-days and post-rename rows show numbers. `buildNameResolver` prefers the
+  linked staff name, then the attendance employee's, then the row's, then the code;
+  `withResolvedNames` rewrites the array Payroll, the filters and the exports read.
 
 ## 0aaaa. 2026-08-14 (later) — exchanges on a bill
 

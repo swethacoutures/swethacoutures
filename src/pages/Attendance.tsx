@@ -19,6 +19,7 @@ import {
 } from '@/utils/attendance/attendanceStore';
 import { fetchDevices, fetchPunches } from '@/utils/attendance/deviceStore';
 import { toDateKey } from '@/utils/attendance/salaryCalc';
+import { buildNameResolver, withResolvedNames } from '@/utils/attendance/employeeNames';
 import {
   DEFAULT_ATTENDANCE_SETTINGS,
   type AttendanceDevice,
@@ -66,7 +67,9 @@ const Attendance: React.FC = () => {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [punches, setPunches] = useState<DevicePunch[]>([]);
   const [devices, setDevices] = useState<AttendanceDevice[]>([]);
-  const [staffOptions, setStaffOptions] = useState<{ id: string; name: string }[]>([]);
+  const [staffOptions, setStaffOptions] = useState<
+    { id: string; name: string; attendanceEmpCode?: string }[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState<QuickRange>('month');
   const [settings, setSettings] = useState<AttendanceSettings>(DEFAULT_ATTENDANCE_SETTINGS);
@@ -131,7 +134,14 @@ const Attendance: React.FC = () => {
     }
   }, [loadRecords]);
 
-  // Staff list is read once, only to offer the optional "link to staff member" choice.
+  /*
+   * The staff list, read once.
+   *
+   * It offers the "link to staff member" choice, and it is also the best answer to "who is
+   * device number 4" — `attendanceEmpCode` is typed there by an admin, often before the
+   * person has ever put a finger on the machine. Reading it here is what lets a punch that
+   * arrived as a bare PIN still be shown under a name.
+   */
   useEffect(() => {
     getDocs(collection(db, 'staff'))
       .then((snapshot) =>
@@ -139,11 +149,31 @@ const Attendance: React.FC = () => {
           snapshot.docs.map((snap) => ({
             id: snap.id,
             name: (snap.data().name as string) || snap.id,
+            attendanceEmpCode: (snap.data().attendanceEmpCode as string) || '',
           }))
         )
       )
       .catch(() => setStaffOptions([]));
   }, []);
+
+  /**
+   * Names worked out from the device numbers, every render.
+   *
+   * Records and punches store the name that was known when they were written, which for a
+   * new employee is their PIN and stays their PIN forever. Resolving here means one answer
+   * for the whole page — the tables, the filters, the payroll rows and the exports all
+   * agree — and a name typed on the Employees page shows up on months of past attendance
+   * immediately, with nothing to migrate.
+   */
+  const nameResolver = useMemo(
+    () => buildNameResolver(employees, staffOptions),
+    [employees, staffOptions]
+  );
+
+  const namedEmployees = useMemo(
+    () => withResolvedNames(employees, nameResolver),
+    [employees, nameResolver]
+  );
 
   useEffect(() => {
     loadAll();
@@ -221,7 +251,8 @@ const Attendance: React.FC = () => {
         <TabsContent value="records">
           <AttendanceRecordsTab
             records={records}
-            employees={employees}
+            employees={namedEmployees}
+            resolveName={nameResolver.resolve}
             loading={loading}
             onChanged={loadAll}
             periodLabel={periodLabel}
@@ -232,7 +263,8 @@ const Attendance: React.FC = () => {
         <TabsContent value="punches">
           <PunchesTab
             punches={punches}
-            employees={employees}
+            employees={namedEmployees}
+            resolveName={nameResolver.resolve}
             loading={loading}
             onChanged={loadAll}
             periodLabel={periodLabel}
@@ -247,7 +279,7 @@ const Attendance: React.FC = () => {
         <TabsContent value="employees">
           <EmployeesTab
             devices={devices}
-            employees={employees}
+            employees={namedEmployees}
             staffOptions={staffOptions}
             loading={loading}
             onChanged={loadAll}
@@ -256,7 +288,7 @@ const Attendance: React.FC = () => {
 
         <TabsContent value="payroll">
           <PayrollTab
-            employees={employees}
+            employees={namedEmployees}
             allRecords={records}
             onNeedRange={handleNeedRange}
             settings={settings}
