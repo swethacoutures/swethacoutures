@@ -26,7 +26,8 @@ import {
   calculateBillTotals,
   generateQRCodeDataURL,
   calculateBillStatus,
-  formatCurrency
+  formatCurrency,
+  getPaymentRecords
 } from '@/utils/billingUtils';
 import { getPaymentSettings } from '@/utils/settingsUtils';
 import CustomerAutoSuggest from '@/components/CustomerAutoSuggest';
@@ -191,16 +192,36 @@ const BillFormAdvanced: React.FC<BillFormAdvancedProps> = ({
           ifsc: '',
           bankName: ''
         },
-        // Ensure payment records are properly initialized
-        paymentRecords: bill.paymentRecords ? bill.paymentRecords.map(record => {
+        /*
+         * Payment records, via `getPaymentRecords` rather than straight off the bill.
+         *
+         * 🔴 A bill paid before payment tracking existed has NO `paymentRecords` array at
+         * all — the money is recorded only as `paidAmount`. Reading the raw field left this
+         * form with an empty list, and `PaymentModeInput` derives everything it shows from
+         * that list, so a bill with ₹1,00,000 collected opened as "Total Paid ₹0.00,
+         * Balance = the whole amount" while the billing card beside it correctly said
+         * ₹5,071 outstanding. That mismatch was the visible half of the bug.
+         *
+         * The dangerous half: `PaymentModeInput` reports its totals back on mount, so the
+         * empty list immediately overwrote `paidAmount` with 0 and the status with "unpaid"
+         * in this form's own state. Pressing Update wrote those zeros to the database, and
+         * the collected money vanished from the bill, the billing list and the income
+         * totals alike, with nothing left to show it had ever been received.
+         *
+         * `getPaymentRecords` is the shared answer to this, and the billing list's payment
+         * dialog already uses it: real records when they exist, one synthesised from
+         * `paidAmount` when they do not. Saving then persists that record, so a legacy bill
+         * quietly upgrades itself the first time somebody opens it.
+         */
+        paymentRecords: getPaymentRecords(bill).map(record => {
           let processedDate: Date;
-          
+
           try {
             if (record.paymentDate instanceof Date) {
               processedDate = record.paymentDate;
             } else if (record.paymentDate && typeof record.paymentDate === 'object' && 'toDate' in record.paymentDate) {
               // Firebase Timestamp
-              processedDate = record.paymentDate.toDate();
+              processedDate = (record.paymentDate as { toDate: () => Date }).toDate();
             } else if (record.paymentDate) {
               // String or other format
               processedDate = new Date(record.paymentDate);
@@ -211,12 +232,14 @@ const BillFormAdvanced: React.FC<BillFormAdvancedProps> = ({
             console.error('Error processing payment date:', error);
             processedDate = new Date();
           }
-          
+
+          // A legacy record borrows the bill's own date, which on old bills can be a string
+          // nothing can parse. An Invalid Date here would be written back to the record.
           return {
             ...record,
-            paymentDate: processedDate
+            paymentDate: isNaN(processedDate.getTime()) ? new Date() : processedDate
           };
-        }) : [],
+        }),
         // Ensure cash/online totals are properly calculated from payment records
         totalCashReceived: bill.totalCashReceived || (bill.paymentRecords ? bill.paymentRecords.reduce((sum, record) => {
           if (record.type === 'cash') return sum + record.amount;

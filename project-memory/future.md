@@ -11,6 +11,43 @@
 > The user will describe the developments to make. Capture each here with: goal, scope,
 > decisions made, files touched, and status. Keep newest at top.
 
+### Bill260: edit form showed ₹0 paid while the card showed ₹5,071 outstanding — status: DONE (2026-09-10)
+
+- **Reported as** "payment tracking balance is not taly" between the bill's own Payment
+  Tracking panel and the billing list card. It was that, plus silent data loss behind it.
+- **Cause.** `PaymentModeInput` derives Total Paid, Cash Received and Online Received purely
+  from the `paymentRecords` array it is handed, and `BillFormAdvanced` handed it
+  `bill.paymentRecords || []` — raw. **295 of the 391 bills have no `paymentRecords` field at
+  all**; their money is recorded only as `paidAmount`. Bill260 is one:
+  `totalAmount 105071, paidAmount 100000, balance 5071, status partial, paymentRecords absent`.
+  The card reads the stored `balance` and was right; the form summed an empty array and said
+  ₹0 paid.
+- **🔴 The dangerous half.** `PaymentModeInput` reports its totals to the parent in a mount
+  effect, so the empty list immediately overwrote `formData.paidAmount` with 0, `balance`
+  with the full total and `status` with `unpaid` — confirmed live: the Bill Summary on the
+  edit page read "Paid ₹0.00 · Status Unpaid" for a bill with ₹1,00,000 collected. Pressing
+  Update Bill would have written those zeros, erasing the payment from the bill, the billing
+  list and the income totals, with nothing left to show it had been received. Any of those
+  295 bills opened and saved before this fix could already have been zeroed, and the result
+  is indistinguishable from a genuinely unpaid bill.
+- **Fix.** `BillFormAdvanced` seeds `formData.paymentRecords` from `getPaymentRecords(bill)`
+  — the existing helper that returns real records when they exist and synthesises one from
+  `paidAmount` when they do not. The billing list's `BillPaymentDialog` already used it; the
+  bill form was the one place that did not. An unparseable legacy `paymentDate` now falls back
+  to today rather than storing an Invalid Date.
+- **Saving a legacy bill now upgrades it**: the synthesised record is persisted (the save path
+  writes `paymentRecords` only when non-empty), so each old bill converts the first time it is
+  opened and saved. ⚠️ With both cash/online totals at 0 the synthesised record is typed
+  `cash` — an assumption. No bulk migration was run; the shop should decide that.
+- **`PaymentModeInput.currentPaidAmount` is dead on purpose** and now carries a comment saying
+  so. Falling back to it when the record list is empty looks like the obvious safety net and is
+  a trap: an empty list is also the state one instant after the admin deletes the last payment,
+  and the fallback would resurrect it. Seeding belongs to the caller.
+- **Verified live** (Playwright, admin login, read-only — nothing was saved): Bill260 now reads
+  Paid ₹1,00,000 · Balance ₹5,071 · Partial, matching its card; legacy fully-paid Bill048 reads
+  ₹7,100 · ₹0 · Paid; Bill337, which has a real record, still reads ₹1,335 · ₹30,215 · Partial
+  with no double count. `npm run build` clean.
+
 ### Six-item batch: calendar, mobile finance, bank import, employee IDs, save state, attendance names — status: DONE (2026-09-09)
 
 - **Calendar closes when the mouse leaves it** (`ui/date-picker.tsx`). Opening a date field and

@@ -1,7 +1,25 @@
 # PRESENT — Current State of the System
 
 > Snapshot of how the app is built and what exists RIGHT NOW.
-> Last verified: 2026-09-09.
+> Last verified: 2026-09-10.
+
+## 0aaaaaa. 2026-09-10 — the bill form must not read `paymentRecords` raw
+
+- **🔴 Most bills have no `paymentRecords` array. 295 of 391.** Their money is stored only as
+  `paidAmount` (+ sometimes `totalCashReceived` / `totalOnlineReceived`). Anything that treats
+  the records array as the source of truth will report those bills as unpaid.
+- **`getPaymentRecords(bill)` in `billingUtils` is the only correct way to read what a bill has
+  been paid**: real records when they exist, one synthesised from `paidAmount` when they do
+  not. `BillPaymentDialog` and the income tab use it; `BillFormAdvanced` now does too. Reading
+  `bill.paymentRecords` directly is the bug, not the shortcut.
+- **`PaymentModeInput` owns the paid amount once mounted.** It derives its totals from the
+  records it was given and pushes them to the parent in a mount effect, so seeding it with an
+  empty list actively zeroes `paidAmount`, `balance` and `status` in the parent's form state —
+  which the next Save persists. Its `currentPaidAmount` prop is intentionally unused; seeding
+  is the caller's job (falling back to it would undo a deliberate deletion of the last record).
+- **Saving a legacy bill upgrades it in place** — the synthesised record is written, since the
+  save path includes `paymentRecords` only when non-empty. A record synthesised with no
+  cash/online split is typed `cash`, which is an assumption, not a fact.
 
 ## 0aaaaa. 2026-09-09 — finance on a phone, bank-import matching, employee IDs
 

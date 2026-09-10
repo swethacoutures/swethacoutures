@@ -21,6 +21,17 @@ export interface PaymentRecord {
 
 interface PaymentModeInputProps {
   totalAmount: number;
+  /**
+   * What the bill says has been paid. Displayed nowhere and deliberately not used to
+   * compute anything.
+   *
+   * 🔴 Everything this component shows comes from `initialPaymentRecords`, and it reports
+   * that total back on mount — so whatever the caller passes as records IS the paid amount
+   * from then on. Do not "helpfully" fall back to this number when the list is empty: an
+   * empty list is also what you get one instant after the admin deletes the last payment,
+   * and a fallback there would resurrect the record they just removed. A bill whose money
+   * predates payment tracking must be seeded by the CALLER, through `getPaymentRecords`.
+   */
   currentPaidAmount: number;
   onPaymentChange: (
     paidAmount: number, 

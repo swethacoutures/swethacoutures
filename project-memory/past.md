@@ -7,6 +7,36 @@
 
 ---
 
+---
+
+## Lesson (2026-09-10) — a "display mismatch" that was quietly deleting money
+
+The report was mild: on Bill260 the balance in the bill's Payment Tracking panel did not match
+the balance on the billing card. ₹5,071 outstanding on the card, the full ₹1,05,071 in the form.
+
+The card was right. The form summed `bill.paymentRecords`, and that bill — like **295 of the
+391 bills in this database** — has no such field: its ₹1,00,000 is recorded only as
+`paidAmount`, from before payment tracking existed. `getPaymentRecords` was written precisely
+to paper over that split, and every part of the app used it except the one form that edits
+bills.
+
+**The part that was not mild:** `PaymentModeInput` reports its totals to its parent in a mount
+effect. Seeded with an empty list, it did not merely display ₹0 — it wrote ₹0 into the form's
+`paidAmount`, set the balance to the full amount and the status to "unpaid". Pressing Update
+Bill would have committed that, and a zeroed legacy bill looks exactly like a bill nobody ever
+paid. There is no way afterwards to tell the two apart.
+
+Two things to carry forward. **A component that both derives a value and reports it upward is
+not a display — it is a writer**, and seeding it wrong is a write, not a rendering glitch. And
+**when a field is optional in the data, the fallback belongs in one shared reader**; the moment
+a second place reads the raw field, the two disagree, and the one that disagrees quietly is the
+one that does the damage.
+
+Also worth remembering: the fallback must live at the CALLER. Putting it inside
+`PaymentModeInput` — "if the list is empty, use `currentPaidAmount`" — reads as the obvious
+fix and is a trap, because an empty list is also the state one instant after the admin deletes
+the last payment, and the component would resurrect it.
+
 ## Lesson (2026-09-09) — a loading flag that belongs to somebody else
 
 Two of the three "this page is broken" symptoms on Income & Expenses were not layout at all.
