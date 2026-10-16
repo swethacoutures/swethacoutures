@@ -9,6 +9,14 @@
 
 ---
 
+## Lesson (2026-10-16) — decimals and hidden deductions cost a week of wages
+
+The old payroll showed "10.13" and "9.13" for a day of 10 h 08 m with an unpunched lunch quietly
+removed, and paid daily-wage staff nothing for extra hours while a banner said overtime was
+"already included (₹0 in total)". The owner could not check a single number, so nobody was paid.
+**Show every deduction with its reason on the row, and show time as h:mm, never decimal hours.**
+Also: a native `<input type="time">` silently dropped "21" in this browser — type times as text.
+
 ## Lesson (2026-09-10) — a "display mismatch" that was quietly deleting money
 
 The report was mild: on Bill260 the balance in the bill's Payment Tracking panel did not match

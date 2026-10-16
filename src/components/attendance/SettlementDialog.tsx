@@ -98,7 +98,13 @@ const SettlementDialog: React.FC<SettlementDialogProps> = ({
     }
 
     const breakdown = calculateSalary(employee, records, periodStart, periodEnd, settings);
-    const alreadyPaid = settledInRange(settlements, employee.empCode, periodStart, periodEnd);
+    const alreadyPaid = settledInRange(
+      settlements,
+      employee.empCode,
+      periodStart,
+      periodEnd,
+      (from, to) => calculateSalary(employee, records, from, to, settings).amount
+    );
     const outstanding = Math.round((breakdown.amount - alreadyPaid) * 100) / 100;
 
     return {
@@ -131,7 +137,8 @@ const SettlementDialog: React.FC<SettlementDialogProps> = ({
       toast({ title: 'Check the dates', description: 'The end date is before the start date.', variant: 'destructive' });
       return;
     }
-    if (typedAmount <= 0) {
+    // ₹0 is allowed when a deduction (an advance already given) settles the earnings by itself.
+    if (typedAmount < 0 || (typedAmount === 0 && deductionAmount <= 0)) {
       toast({ title: 'Enter an amount', description: 'A settlement has to be more than ₹0.', variant: 'destructive' });
       return;
     }

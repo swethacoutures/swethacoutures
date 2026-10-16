@@ -25,6 +25,7 @@ import { fetchPayments } from '@/utils/attendance/attendanceStore';
 import {
   earningsCovered,
   fetchSettlements,
+  legacyAsSettlement,
   revertSettlement,
   settledInRange,
   type SalarySettlement,
@@ -49,7 +50,6 @@ import type {
   AttendanceEmployee,
   AttendanceRecord,
   AttendanceSettings,
-  SalaryPayment,
 } from '@/utils/attendance/types';
 
 interface PayrollTabProps {
@@ -93,7 +93,6 @@ const PayrollTab: React.FC<PayrollTabProps> = ({
   const confirm = useConfirm();
   const [period, setPeriod] = useState<Period>(initialPeriod);
   const [cycle, setCycle] = useState<CycleFilter>('all');
-  const [payments, setPayments] = useState<SalaryPayment[]>([]);
   const [settlements, setSettlements] = useState<SalarySettlement[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [settling, setSettling] = useState<{ employee: AttendanceEmployee; range: { start: string; end: string } } | null>(null);
@@ -106,8 +105,9 @@ const PayrollTab: React.FC<PayrollTabProps> = ({
   const loadPayments = useCallback(async () => {
     try {
       const [legacy, settled] = await Promise.all([fetchPayments(), fetchSettlements()]);
-      setPayments(legacy);
-      setSettlements(settled);
+      // Old one-per-month payments are read as settlements, so the table and the pay
+      // dialog count them the same way.
+      setSettlements([...settled, ...legacy.map(legacyAsSettlement)]);
     } catch (error) {
       toast({
         title: 'Could not load payments',
@@ -131,21 +131,9 @@ const PayrollTab: React.FC<PayrollTabProps> = ({
         .filter((employee) => employee.active !== false)
         .map((employee) => {
           const pay = computePeriod(employee, allRecords, start, end, settings);
-          /*
-           * A legacy whole-month payment (the old one-payment-per-month model) still counts
-           * when the month it paid lies inside the period, so old months stay "paid".
-           */
-          const legacy = payments
-            .filter(
-              (payment) =>
-                payment.empCode === employee.empCode &&
-                payment.status === 'paid' &&
-                payment.periodStart >= start &&
-                payment.periodEnd <= end
-            )
-            .reduce((sum, payment) => sum + (payment.amount || 0), 0);
-          const settled =
-            Math.round((settledInRange(settlements, employee.empCode, start, end) + legacy) * 100) / 100;
+          const earnedIn = (from: string, to: string) =>
+            computePeriod(employee, allRecords, from, to, settings).totals.total;
+          const settled = settledInRange(settlements, employee.empCode, start, end, earnedIn);
           return {
             employee,
             pay,
@@ -153,8 +141,22 @@ const PayrollTab: React.FC<PayrollTabProps> = ({
             outstanding: Math.round((pay.totals.total - settled) * 100) / 100,
           };
         }),
-    [employees, allRecords, start, end, settings, payments, settlements]
+    [employees, allRecords, start, end, settings, settlements]
   );
+
+  /*
+   * A payment that overlaps the period is shared out by what was earned on its days, so
+   * those days' records must be loaded too — otherwise the share is worked out on half a week.
+   */
+  useEffect(() => {
+    const overlapping = settlements.filter(
+      (entry) => entry.status === 'paid' && entry.periodStart <= end && entry.periodEnd >= start
+    );
+    if (overlapping.length === 0) return;
+    const from = overlapping.reduce((min, entry) => (entry.periodStart < min ? entry.periodStart : min), start);
+    const to = overlapping.reduce((max, entry) => (entry.periodEnd > max ? entry.periodEnd : max), end);
+    if (from < start || to > end) onNeedRange(from, to);
+  }, [settlements, start, end, onNeedRange]);
 
   const counts = useMemo(
     () => ({
@@ -227,7 +229,10 @@ const PayrollTab: React.FC<PayrollTabProps> = ({
   };
 
   const periodSettlements = useMemo(
-    () => settlements.filter((entry) => entry.periodStart <= end && entry.periodEnd >= start),
+    () =>
+      settlements.filter(
+        (entry) => !entry.id.startsWith('legacy_') && entry.periodStart <= end && entry.periodEnd >= start
+      ),
     [settlements, start, end]
   );
 
@@ -468,7 +473,7 @@ const PayrollTab: React.FC<PayrollTabProps> = ({
                             <Badge variant="outline" className="border-amber-300 text-amber-700 dark:text-amber-300">Needs setup</Badge>
                           ) : (
                             <>
-                              {formatRupees(employee.salaryAmount)}/{employee.salaryMode === 'monthly' ? 'month' : 'day'}
+                              {formatRupees(employee.salaryAmount)}/{employee.salaryMode === 'monthly' ? 'month' : employee.salaryMode === 'hourly' ? 'hour' : 'day'}
                               <span className="block">for {formatHM(pay.rates.agreedMinutes)} a day</span>
                             </>
                           )}
@@ -531,7 +536,7 @@ const PayrollTab: React.FC<PayrollTabProps> = ({
                         <ChevronRight className="h-3.5 w-3.5 text-gray-400" />
                       </p>
                       <p className="text-xs text-gray-500">
-                        #{employee.empCode} · {formatRupees(employee.salaryAmount)}/{employee.salaryMode === 'monthly' ? 'month' : 'day'} for{' '}
+                        #{employee.empCode} · {formatRupees(employee.salaryAmount)}/{employee.salaryMode === 'monthly' ? 'month' : employee.salaryMode === 'hourly' ? 'hour' : 'day'} for{' '}
                         {formatHM(pay.rates.agreedMinutes)}
                       </p>
                     </div>

@@ -13,6 +13,7 @@ import {
   getDoc,
   getDocs,
   setDoc,
+  updateDoc,
   deleteDoc,
   query,
   where,
@@ -376,26 +377,39 @@ export async function saveDayOverride(input: {
     }
   }
 
-  const data: Record<string, unknown> = {
-    dayOverride: input.override ? { ...clean, by: input.by, at: nowIso() } : deleteField(),
-    updatedAt: nowIso(),
-  };
-  if (!before) {
-    Object.assign(data, {
+  const ref = doc(db, RECORDS_COLLECTION, id);
+  const stamped = input.override ? { ...clean, by: input.by, at: nowIso() } : null;
+
+  if (before) {
+    /*
+     * `updateDoc`, not a merge write: a merge deep-merges the map, so a correction the admin
+     * just removed (unticking "pay full day", emptying the amount) would survive in the
+     * database while the dialog showed it gone — and keep being paid.
+     */
+    await updateDoc(ref, { dayOverride: stamped ?? deleteField(), updatedAt: nowIso() });
+  } else if (stamped) {
+    /*
+     * A day with no punches at all, created by the correction. Its times live ONLY inside
+     * `dayOverride`; the record's own checkIn/checkOut stay empty, so "Remove my
+     * corrections" really returns the day to nothing recorded.
+     */
+    await setDoc(ref, {
       empCode: input.empCode,
       employeeName: input.employeeName,
       date: input.date,
-      checkIn: (clean.checkIn as string) || '',
-      checkOut: (clean.checkOut as string) || '',
+      checkIn: '',
+      checkOut: '',
       hoursWorked: 0,
       punches: [],
-      status: clean.checkOut ? 'present' : 'incomplete',
+      status: 'incomplete',
       source: 'manual',
+      dayOverride: stamped,
       createdAt: nowIso(),
+      updatedAt: nowIso(),
     });
+  } else {
+    return; // nothing stored and nothing to store
   }
-
-  await setDoc(doc(db, RECORDS_COLLECTION, id), data, { merge: true });
 
   await logActivity({
     action: before ? 'edit' : 'create',

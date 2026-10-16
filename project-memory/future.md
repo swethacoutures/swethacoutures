@@ -8,6 +8,11 @@
 
 ## A. Client-requested developments (fill in as we go)
 
+- **2026-10-16 — Payroll rebuilt (owner: "very confusing", last week unpaid).** h:mm everywhere,
+  extra time paid, Sundays/festivals, weekly or monthly per person, Day/Week/Month/From–To,
+  click a name for every day, everything editable. ✅ Built and checked on real data at
+  localhost; **not deployed yet**. Owner still to give: per-person lunch, festival dates, who is weekly.
+
 > The user will describe the developments to make. Capture each here with: goal, scope,
 > decisions made, files touched, and status. Keep newest at top.
 

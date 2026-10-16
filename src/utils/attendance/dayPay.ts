@@ -176,14 +176,22 @@ export function formatHM(minutes: number): string {
   return `${sign}${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
 }
 
-/** '9:30' or '9' or '9.5' → minutes. Returns NaN when it cannot be read. */
+/**
+ * A duration the way people type it → minutes. "9:30" and "9.30" are 9 h 30 m; "1.5" is an
+ * hour and a half; a bare "9" is hours but a bare "45" is minutes (nobody has a 45-hour lunch).
+ * Returns NaN when it cannot be read.
+ */
 export function parseHM(text: string): number {
   const value = String(text || '').trim();
   if (!value) return NaN;
-  if (value.includes(':')) {
-    const [h, m] = value.split(':').map(Number);
-    if (Number.isNaN(h) || Number.isNaN(m) || m >= 60 || m < 0 || h < 0) return NaN;
-    return h * 60 + m;
+  const clock = value.match(/^(\d{1,2})[:.](\d{2})$/);
+  if (clock) {
+    const [h, m] = [Number(clock[1]), Number(clock[2])];
+    return m < 60 ? h * 60 + m : NaN;
+  }
+  if (/^\d+$/.test(value)) {
+    const whole = Number(value);
+    return whole <= 14 ? whole * 60 : whole;
   }
   const hours = Number(value);
   return Number.isFinite(hours) && hours >= 0 ? Math.round(hours * 60) : NaN;
@@ -197,6 +205,12 @@ export function parseHM(text: string): number {
 export function parseClock(text: string): string {
   const raw = String(text || '').trim().toLowerCase().replace(/\s+/g, '');
   if (!raw) return '';
+  // Already 'HH:mm' (two-digit hour) — a stored time read back. Taken literally, so a saved
+  // 07:30 does not turn into 19:30 when the day is reopened and saved again.
+  if (/^\d{2}:\d{2}$/.test(raw)) {
+    const [h, m] = raw.split(':').map(Number);
+    return h <= 23 && m <= 59 ? raw : '';
+  }
   const match = raw.match(/^(\d{1,2})(?:[:.]?(\d{2}))?(am|pm|a|p)?$/);
   if (!match) return '';
   let hour = Number(match[1]);
@@ -511,7 +525,21 @@ export function computeDay(
 
   // Paise are kept unrounded here and rounded only on the period total, so 27 days of a
   // ₹12,000 salary add back to ₹12,000 rather than ₹11,999.88.
+  /*
+   * A working day the admin declared a holiday for a salaried person: like a festival, the
+   * salary covers it. Without this the day pays nothing while the month's day value still
+   * assumes it was a working day — the salary would come up one day short.
+   */
+  const salaryCoversMarkedHoliday =
+    employee.salaryMode === 'monthly' &&
+    override.kind === 'holiday' &&
+    calendarKind(dateKey, settings) === 'work';
+
   const finish = () => {
+    if (salaryCoversMarkedHoliday && typeof override.amount !== 'number') {
+      day.basePay += rates.dayValue;
+      day.inSalary = true;
+    }
     day.total = day.basePay + day.extraPay + day.holidayPay;
     // A guessed reading is worth the admin's time only when it leaves the person short.
     if (day.hint && !day.edited && day.status === 'worked' && day.workedMinutes < day.agreedMinutes) {

@@ -167,6 +167,11 @@ check('"Left 09:10" after arriving 11:01 is a typo: ₹0 and flagged, never 21 h
 const outKeepsLunch = day(daily('2'), { ...rec('2', '2026-10-05', ['10:05', '14:02', '14:59', '22:12']), dayOverride: { checkOut: '20:00' } }, '2026-10-05');
 check('changing the leave time keeps the punched lunch 0:57', outKeepsLunch.lunchMinutes === 57 && outKeepsLunch.workedMinutes === 538);
 
+const marked = computePeriod(bhavani, [...fullMonth.filter((r: { date: string }) => r.date !== '2026-10-15'), { ...rec('5', '2026-10-15', []), dayOverride: { kind: 'holiday' } }], '2026-10-01', '2026-10-31', SETTINGS, '2026-11-01');
+check('monthly: a working day marked holiday still totals ₹12,000', near(marked.totals.total, 12000), String(marked.totals.total));
+check('a stored 07:30 reads back as 07:30, not 19:30', parseClock('07:30') === '07:30');
+check('lunch "45" is 45 minutes, "1.30" is 1:30, "1.5" is 1:30', parseHM('45') === 45 && parseHM('1.30') === 90 && parseHM('1.5') === 90);
+
 console.log('\nExtra rate per person');
 const rateFix = day(daily('9', 1000, 9, { extraRatePerHour: 150 }), rec('9', '2026-10-09', ['11:03', '22:06']), '2026-10-09');
 check('₹150/h extra for 1:03 = ₹157.50', near(rateFix.extraPay, 157.5));

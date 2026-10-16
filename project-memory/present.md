@@ -1,7 +1,31 @@
 # PRESENT — Current State of the System
 
 > Snapshot of how the app is built and what exists RIGHT NOW.
-> Last verified: 2026-09-10.
+> Last verified: 2026-10-16.
+
+## 0aaaaaaa. 2026-10-16 — payroll is day-by-day, in h:mm, and every day is editable
+
+- **🔴 `utils/attendance/dayPay.ts` is the ONLY place pay is decided.** `computeDay` turns one
+  person's day into in shop / lunch / worked / agreed / extra / short / ₹ with the reason for
+  each; `computePeriod` sums any range. `calculateSalary` (dashboard panel, Employees page,
+  pay dialog) is now a summary of it — do not add a second definition anywhere.
+- **Owner's rules:** short day cut by the minute; extra (≥ `extraMinMinutes`, 15) at day pay ÷
+  agreed hours (or `extraRatePerHour`); lunch = real punched gap, else the person's
+  `lunchIfNotPunchedMinutes`, only on a visit > 5 h; Sunday/`settings.holidays` worked = full
+  day after `holidayFullDayMinutes` (360), pro-rata below; monthly salary ÷ working days in
+  that month, holidays inside the salary, holiday work on top.
+- **Admin corrections live in `attendanceRecords.dayOverride`** (times, lunch, worked, kind,
+  payFullDay, noExtra, amount, note) — merged over the punches, never replacing them, and the
+  device ingest's merge writes leave it alone. `saveDayOverride` creates a day if none exists.
+- **A leave time before arrival is refused**, not wrapped past midnight (that paid 21 h for a
+  typed "09:10"). Times are typed as text and read by `parseClock` ("9:10 pm", "2110").
+- **Guessed readings** (odd punches, repeat presses) carry a quiet `hint`; they only become a
+  "check this day" flag when the guess leaves the person short.
+- **Settlements** take `bonus` / `deduction`; `earningsCovered = amount − bonus + deduction` is
+  what counts against earnings. Per-person `payCycle` (weekly/monthly) filters Payroll.
+- Payroll screen: Day/Week/Month/From–To (`PeriodPicker`), click a name → `EmployeePayDialog`
+  (every day + Edit pay), `DayEditDialog`, `HolidaysDialog`. Owner guide: `docs/PAYROLL_GUIDE.md`.
+- Tests: `npm run test:salary` runs both suites (79 + 57) on the shop's real punches.
 
 ## 0aaaaaa. 2026-09-10 — the bill form must not read `paymentRecords` raw
 

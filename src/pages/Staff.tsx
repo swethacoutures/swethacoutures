@@ -204,7 +204,7 @@ const Staff = () => {
     salaryMode: 'monthly' as 'monthly' | 'hourly' | 'daily',
     bonus: '',
     attendanceEmpCode: '',
-    standardHoursPerDay: '8',
+    standardHoursPerDay: '9',
     emergencyContactName: '',
     emergencyContactPhone: '',
     emergencyContactRelation: ''
@@ -490,7 +490,7 @@ const Staff = () => {
         ...(formData.attendanceEmpCode.trim()
           ? { attendanceEmpCode: formData.attendanceEmpCode.trim() }
           : {}),
-        standardHoursPerDay: parseFloat(formData.standardHoursPerDay) || 8,
+        standardHoursPerDay: parseFloat(formData.standardHoursPerDay) || 9,
         status: 'active' as const,
         ...(editingStaff ? {} : {
           joinDate: serverTimestamp(),
@@ -623,7 +623,7 @@ const Staff = () => {
       salaryMode: 'monthly',
       bonus: '',
       attendanceEmpCode: '',
-      standardHoursPerDay: '8',
+      standardHoursPerDay: '9',
       emergencyContactName: '',
       emergencyContactPhone: '',
       emergencyContactRelation: ''
@@ -650,7 +650,7 @@ const Staff = () => {
       salaryMode: member.salaryMode || 'monthly',
       bonus: member.bonus?.toString() || '',
       attendanceEmpCode: member.attendanceEmpCode || '',
-      standardHoursPerDay: (member.standardHoursPerDay ?? 8).toString(),
+      standardHoursPerDay: (member.standardHoursPerDay ?? 9).toString(),
       emergencyContactName: member.emergencyContact?.name || '',
       emergencyContactPhone: member.emergencyContact?.phone || '',
       emergencyContactRelation: member.emergencyContact?.relation || ''

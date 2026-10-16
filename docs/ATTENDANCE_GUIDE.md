@@ -178,6 +178,12 @@ Two ways:
 
 ### Step 5 — Set how each person is paid
 
+> **Since 16 Oct 2026 payroll works differently.** Hours are shown as h:mm, extra time is paid,
+> Sundays/holidays have their own pay, and every day can be edited. Read
+> **[PAYROLL_GUIDE.md](./PAYROLL_GUIDE.md)** for how to pay staff. Where this section disagrees, that
+> guide is right.
+
+
 **Employees → Add Employee (or Edit).** This is the *only* place pay is decided.
 
 | Pay basis | Meaning |
@@ -234,6 +240,12 @@ What you might do:
 ---
 
 ## 5. How the hours become money
+
+> **Since 16 Oct 2026 payroll works differently.** Hours are shown as h:mm, extra time is paid,
+> Sundays/holidays have their own pay, and every day can be edited. Read
+> **[PAYROLL_GUIDE.md](./PAYROLL_GUIDE.md)** for how to pay staff. Where this section disagrees, that
+> guide is right.
+
 
 Monthly salary is **paid by the hour**:
 

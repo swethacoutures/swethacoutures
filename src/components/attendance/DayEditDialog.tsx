@@ -159,7 +159,8 @@ const DayEditDialog: React.FC<DayEditDialogProps> = ({
 
   const parsed = overrideFrom(draft);
   const { override } = parsed;
-  const inTime = override.checkIn || machineIn(record);
+  // The same arrival the engine will use: the typed one, else what the machine reading says.
+  const inTime = override.checkIn || machine?.checkIn || machineIn(record);
   const timeError =
     override.checkOut && inTime && override.checkOut <= inTime
       ? `Left (${override.checkOut}) is before Arrived (${inTime}). Did you mean ${parseClock(`${override.checkOut}pm`) || 'pm'}?`

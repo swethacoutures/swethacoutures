@@ -83,30 +83,80 @@ export async function fetchSettlements(empCode?: string): Promise<SalarySettleme
 }
 
 /**
- * How much has already been settled for a range.
+ * How much of the earnings in a range has already been settled.
  *
- * A settlement counts when its own range falls inside the one being asked about, which is
- * what makes "pay the week, then look at the month" add up: four weekly settlements sit
- * inside their month and are all deducted from it. Reverted entries are ignored — that is
- * the whole point of reverting one.
+ * A settlement inside the range counts in full — four weekly payments inside their month
+ * are all deducted from it. One that only OVERLAPS the range (a Monday–Sunday week that
+ * starts in September and ends in October) counts for the share of its earnings that fell
+ * on the overlapping days; ignoring it let the same days be paid twice, once by the week and
+ * again by the month. `earnedIn` gives that share; without it the share is by calendar days.
+ * Reverted entries are ignored — that is the whole point of reverting one.
  */
 export function settledInRange(
   settlements: SalarySettlement[],
   empCode: string,
   periodStart: string,
-  periodEnd: string
+  periodEnd: string,
+  earnedIn?: (start: string, end: string) => number
 ): number {
-  const total = settlements
-    .filter(
-      (entry) =>
-        entry.empCode === empCode &&
-        entry.status === 'paid' &&
-        entry.periodStart >= periodStart &&
-        entry.periodEnd <= periodEnd
-    )
-    .reduce((sum, entry) => sum + earningsCovered(entry), 0);
+  const dayCount = (start: string, end: string) =>
+    Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1;
+
+  let total = 0;
+  for (const entry of settlements) {
+    if (entry.empCode !== empCode || entry.status !== 'paid') continue;
+    if (entry.periodStart > periodEnd || entry.periodEnd < periodStart) continue;
+
+    const covered = earningsCovered(entry);
+    if (entry.periodStart >= periodStart && entry.periodEnd <= periodEnd) {
+      total += covered;
+      continue;
+    }
+
+    const overlapStart = entry.periodStart > periodStart ? entry.periodStart : periodStart;
+    const overlapEnd = entry.periodEnd < periodEnd ? entry.periodEnd : periodEnd;
+    const full = earnedIn ? earnedIn(entry.periodStart, entry.periodEnd) : 0;
+    const share =
+      earnedIn && full > 0
+        ? Math.min(1, Math.max(0, earnedIn(overlapStart, overlapEnd) / full))
+        : dayCount(overlapStart, overlapEnd) / dayCount(entry.periodStart, entry.periodEnd);
+    total += covered * share;
+  }
 
   return Math.round(total * 100) / 100;
+}
+
+/** An old one-payment-per-month record, read as a settlement so every screen counts it. */
+export function legacyAsSettlement(payment: {
+  id: string;
+  empCode: string;
+  employeeName: string;
+  periodStart: string;
+  periodEnd: string;
+  amount: number;
+  daysWorked: number;
+  hoursWorked: number;
+  salaryMode: SalaryMode | null;
+  status: 'paid' | 'reverted';
+  paidAt: string;
+  paidBy: string;
+}): SalarySettlement {
+  return {
+    id: `legacy_${payment.id}`,
+    empCode: payment.empCode,
+    employeeName: payment.employeeName,
+    periodStart: payment.periodStart,
+    periodEnd: payment.periodEnd,
+    earned: payment.amount || 0,
+    amount: payment.amount || 0,
+    daysWorked: payment.daysWorked || 0,
+    paidHours: payment.hoursWorked || 0,
+    salaryMode: payment.salaryMode,
+    note: 'paid under the old monthly payroll',
+    status: payment.status,
+    paidAt: payment.paidAt,
+    paidBy: payment.paidBy,
+  };
 }
 
 /**

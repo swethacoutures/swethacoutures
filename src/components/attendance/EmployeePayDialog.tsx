@@ -111,7 +111,7 @@ const PayForm: React.FC<{
   onDone: (saved: boolean) => void;
 }> = ({ employee, settings, onDone }) => {
   const rates = ratesFor(employee, new Date().toISOString().slice(0, 10), settings);
-  const [mode, setMode] = useState<SalaryMode>(employee.salaryMode === 'monthly' ? 'monthly' : 'daily');
+  const [mode, setMode] = useState<SalaryMode>(employee.salaryMode || 'daily');
   const [amount, setAmount] = useState(String(employee.salaryAmount || ''));
   const [agreed, setAgreed] = useState(formatHM(rates.agreedMinutes));
   const [lunch, setLunch] = useState(formatHM(rates.lunchIfNotPunched));
@@ -148,7 +148,7 @@ const PayForm: React.FC<{
     }
   };
 
-  const dayValue = mode === 'daily' ? Number(amount) || 0 : 0;
+  const dayValue = mode === 'daily' ? Number(amount) || 0 : mode === 'hourly' ? ((Number(amount) || 0) * Math.max(0, parseHM(agreed))) / 60 : 0;
   const agreedMin = parseHM(agreed);
   const sameRate = dayValue && agreedMin > 0 ? (dayValue / agreedMin) * 60 : 0;
 
@@ -161,11 +161,12 @@ const PayForm: React.FC<{
           <SelectContent>
             <SelectItem value="daily">The day (daily wage)</SelectItem>
             <SelectItem value="monthly">The month (salary)</SelectItem>
+            <SelectItem value="hourly">The hour</SelectItem>
           </SelectContent>
         </Select>
       </div>
       <div className="space-y-1">
-        <Label htmlFor="payAmount">{mode === 'daily' ? '₹ per day' : '₹ per month'}</Label>
+        <Label htmlFor="payAmount">{mode === 'daily' ? '₹ per day' : mode === 'hourly' ? '₹ per hour' : '₹ per month'}</Label>
         <Input id="payAmount" type="number" inputMode="decimal" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
       </div>
       <div className="space-y-1">
@@ -247,7 +248,9 @@ const EmployeePayDialog: React.FC<EmployeePayDialogProps> = ({
       ? `Salary ${formatRupees(employee.salaryAmount)}/month`
       : employee.salaryMode === 'daily'
         ? `${formatRupees(employee.salaryAmount)}/day`
-        : 'Pay not set';
+        : employee.salaryMode === 'hourly'
+          ? `${formatRupees(employee.salaryAmount)}/hour`
+          : 'Pay not set';
 
   return (
     <>
