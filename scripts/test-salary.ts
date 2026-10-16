@@ -21,7 +21,7 @@ import { pathToFileURL } from 'node:url';
  */
 function loadSalaryModule() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'salary-test-'));
-  for (const name of ['salaryCalc.ts', 'punchSessions.ts', 'types.ts']) {
+  for (const name of ['salaryCalc.ts', 'dayPay.ts', 'punchSessions.ts', 'types.ts']) {
     const source = fs.readFileSync(path.join('src', 'utils', 'attendance', name), 'utf8');
     fs.writeFileSync(
       path.join(dir, name),
@@ -288,32 +288,36 @@ section('Arriving late, then working extra to make it up');
 
 section('Leaving early without making it up');
 {
-  // 25 full days + one 4-hour day. 25*8 + 3 = 203 paid hours.
+  // 25 full days + one 4-hour day. Since 2026-10-16 no lunch is assumed on a visit of 5 hours
+  // or less, so that day is 4 worked hours: 25*8 + 4 = 204. Pay is 25.5 day values.
   const records = [
     ...Array.from({ length: 25 }, (_, i) =>
       day(`2026-08-${String(i + 1).padStart(2, '0')}`, '09:00', '18:00')),
     day('2026-08-26', '09:00', '13:00'),
   ];
   const r = calculateSalary(monthly(10000), records, '2026-08-01', '2026-08-31', SETTINGS);
-  check('paid hours drop to 203', r.paidHours === 203, String(r.paidHours));
+  check('paid hours drop to 204', r.paidHours === 204, String(r.paidHours));
   check('pay is docked proportionally, not by a whole day',
-    r.amount === 9759.62, String(r.amount));
+    r.amount === 9807.69, String(r.amount));
   check('which is less than the full salary', r.amount < 10000);
 }
 
 section('Overtime — paid at the same hourly rate');
 {
-  // Every day 9:00-22:00 = 12 paid hours x 26 days = 312 hrs against 208 expected.
+  // Every day 9:00-22:00 = 12 paid hours x 26 days. Four of those dates are Sundays
+  // (2, 9, 16, 23 Aug): since 2026-10-16 a Sunday worked is holiday pay — one day value —
+  // not overtime. So 22 working days x 4 h = 88 h extra at ₹48.08/h = ₹4,230.77, plus
+  // 22 day values (₹8,461.54) and 4 Sunday day values (₹1,538.46) = ₹14,230.77.
   const records = Array.from({ length: 26 }, (_, i) =>
     day(`2026-08-${String(i + 1).padStart(2, '0')}`, '09:00', '22:00'));
   const r = calculateSalary(monthly(10000), records, '2026-08-01', '2026-08-31', SETTINGS);
 
   check('paid hours are 312', r.paidHours === 312, String(r.paidHours));
-  check('104 of them are overtime', r.overtimeHours === 104, String(r.overtimeHours));
-  check('overtime is paid at the normal rate, not discarded',
-    r.amount === 15000, String(r.amount));
-  check('and the overtime portion is broken out',
-    r.overtimePay === 5000, String(r.overtimePay));
+  check('88 of them are extra (Sundays are holiday pay instead)', r.overtimeHours === 88, String(r.overtimeHours));
+  check('extra is paid at the normal rate, not discarded',
+    r.amount === 14230.77, String(r.amount));
+  check('and the extra portion is broken out',
+    r.overtimePay === 4230.77, String(r.overtimePay));
   check('a normal month reports no overtime',
     calculateSalary(monthly(10000),
       Array.from({ length: 26 }, (_, i) => day(`2026-08-${String(i + 1).padStart(2, '0')}`, '09:00', '18:00')),

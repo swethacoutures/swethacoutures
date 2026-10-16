@@ -22,6 +22,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/hooks/use-toast';
 import { calculateSalary, formatCurrency, toDateKey } from '@/utils/attendance/salaryCalc';
+import { formatHM } from '@/utils/attendance/dayPay';
 import { recordSettlement, settledInRange, type SalarySettlement } from '@/utils/attendance/settlementStore';
 import type {
   AttendanceEmployee,
@@ -40,6 +41,8 @@ interface SettlementDialogProps {
   onSaved: () => void;
   /** Asks the page to make sure records covering this range are loaded. */
   onNeedRange?: (start: string, end: string) => void;
+  /** The dates to start on — the period the admin was looking at. */
+  initialRange?: { start: string; end: string };
 }
 
 /** First day of the month a date key falls in. */
@@ -58,12 +61,15 @@ const SettlementDialog: React.FC<SettlementDialogProps> = ({
   paidBy,
   onSaved,
   onNeedRange,
+  initialRange,
 }) => {
   const today = toDateKey(new Date());
   const [periodStart, setPeriodStart] = useState(startOfMonth(today));
   const [periodEnd, setPeriodEnd] = useState(today);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [bonus, setBonus] = useState('');
+  const [deduction, setDeduction] = useState('');
   const [saving, setSaving] = useState(false);
   /** True once the admin types in the amount box, so recalculating stops overwriting them. */
   const [amountTouched, setAmountTouched] = useState(false);
@@ -71,10 +77,13 @@ const SettlementDialog: React.FC<SettlementDialogProps> = ({
   // Opening the dialog starts a fresh settlement: this month so far, nothing typed yet.
   useEffect(() => {
     if (!open) return;
-    setPeriodStart(startOfMonth(today));
-    setPeriodEnd(today);
+    setPeriodStart(initialRange?.start || startOfMonth(today));
+    setPeriodEnd(initialRange?.end || today);
     setNote('');
+    setBonus('');
+    setDeduction('');
     setAmountTouched(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, today]);
 
   useEffect(() => {
@@ -102,14 +111,19 @@ const SettlementDialog: React.FC<SettlementDialogProps> = ({
     };
   }, [employee, records, settlements, periodStart, periodEnd, settings, invalidRange]);
 
-  // Keep the amount box on the outstanding figure until the admin overrides it themselves.
+  const bonusAmount = Math.max(0, Number(bonus) || 0);
+  const deductionAmount = Math.max(0, Number(deduction) || 0);
+  /** What should be handed over: still owed, plus bonus, less deduction. */
+  const due = Math.round((summary.outstanding + bonusAmount - deductionAmount) * 100) / 100;
+
+  // Keep the amount box on the amount due until the admin overrides it themselves.
   useEffect(() => {
-    if (!amountTouched) setAmount(summary.outstanding > 0 ? String(summary.outstanding) : '0');
-  }, [summary.outstanding, amountTouched]);
+    if (!amountTouched) setAmount(due > 0 ? String(Math.round(due)) : '0');
+  }, [due, amountTouched]);
 
   const typedAmount = Number(amount) || 0;
-  const isPartial = typedAmount > 0 && typedAmount < summary.outstanding;
-  const overpaying = typedAmount > summary.outstanding;
+  const isPartial = typedAmount > 0 && typedAmount < Math.round(due);
+  const overpaying = typedAmount > Math.round(due);
 
   const handleSave = async () => {
     if (!employee) return;
@@ -134,6 +148,8 @@ const SettlementDialog: React.FC<SettlementDialogProps> = ({
         daysWorked: summary.daysWorked,
         paidHours: summary.paidHours,
         salaryMode: employee.salaryMode,
+        bonus: bonusAmount,
+        deduction: deductionAmount,
         note: note.trim(),
         paidBy,
       });
@@ -196,8 +212,8 @@ const SettlementDialog: React.FC<SettlementDialogProps> = ({
             <div className="space-y-2 rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-900/60">
               <div className="flex items-center justify-between">
                 <span className="text-gray-600 dark:text-gray-400">
-                  Earned ({summary.daysWorked} day{summary.daysWorked === 1 ? '' : 's'} ·{' '}
-                  {summary.paidHours} hrs)
+                  Earned ({summary.daysWorked} day{summary.daysWorked === 1 ? '' : 's'} · worked{' '}
+                  {formatHM(summary.paidHours * 60)})
                 </span>
                 <span className="font-semibold text-gray-900 dark:text-gray-100">
                   {formatCurrency(summary.earned)}
@@ -221,6 +237,25 @@ const SettlementDialog: React.FC<SettlementDialogProps> = ({
             </div>
           )}
 
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="settleBonus">Bonus (₹)</Label>
+              <Input id="settleBonus" type="number" inputMode="decimal" min="0" placeholder="0" value={bonus} onChange={(e) => setBonus(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="settleDeduction">Deduction / advance taken (₹)</Label>
+              <Input id="settleDeduction" type="number" inputMode="decimal" min="0" placeholder="0" value={deduction} onChange={(e) => setDeduction(e.target.value)} />
+            </div>
+          </div>
+          {(bonusAmount > 0 || deductionAmount > 0) && (
+            <p className="-mt-2 text-sm text-gray-700 dark:text-gray-300">
+              To hand over: {formatCurrency(summary.outstanding)}
+              {bonusAmount > 0 ? ` + ${formatCurrency(bonusAmount)} bonus` : ''}
+              {deductionAmount > 0 ? ` − ${formatCurrency(deductionAmount)} deduction` : ''} ={' '}
+              <b>{formatCurrency(Math.round(due))}</b>
+            </p>
+          )}
+
           <div className="space-y-1.5">
             <Label htmlFor="settleAmount">Amount to pay now (₹)</Label>
             <Input
@@ -237,13 +272,13 @@ const SettlementDialog: React.FC<SettlementDialogProps> = ({
             />
             {isPartial && (
               <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                Part payment. {formatCurrency(summary.outstanding - typedAmount)} will still be
+                Part payment. {formatCurrency(Math.round(due) - typedAmount)} will still be
                 owed for these dates.
               </p>
             )}
             {overpaying && (
               <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                This is {formatCurrency(typedAmount - summary.outstanding)} more than the
+                This is {formatCurrency(typedAmount - Math.round(due))} more than the
                 outstanding amount — recorded as paid anyway if that is deliberate.
               </p>
             )}

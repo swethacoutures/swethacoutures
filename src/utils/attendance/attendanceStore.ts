@@ -27,6 +27,7 @@ import {
   type AttendanceEmployee,
   type AttendanceRecord,
   type AttendanceSettings,
+  type DayOverride,
   type SalaryPayment,
   type SalaryMode,
 } from './types';
@@ -289,6 +290,126 @@ export async function saveRecordManually(input: {
   });
 }
 
+/**
+ * Changes how one person is paid, from the Payroll screen.
+ *
+ * Written to BOTH sides — the attendance employee payroll reads, and the linked Employees
+ * page record — so the two places that show a salary can never disagree.
+ */
+export async function savePaySettings(
+  employee: AttendanceEmployee,
+  pay: {
+    salaryMode: SalaryMode;
+    salaryAmount: number;
+    standardHoursPerDay: number;
+    payCycle: 'weekly' | 'monthly';
+    lunchIfNotPunchedMinutes: number;
+    /** null = same hourly rate as a normal day. */
+    extraRatePerHour: number | null;
+  }
+): Promise<void> {
+  const fields = {
+    salaryMode: pay.salaryMode,
+    salaryAmount: pay.salaryAmount,
+    standardHoursPerDay: pay.standardHoursPerDay,
+    payCycle: pay.payCycle,
+    lunchIfNotPunchedMinutes: pay.lunchIfNotPunchedMinutes,
+  };
+  await saveEmployee(
+    employee.empCode,
+    {
+      ...fields,
+      ...(pay.extraRatePerHour === null ? {} : { extraRatePerHour: pay.extraRatePerHour }),
+    },
+    { audit: true }
+  );
+  if (pay.extraRatePerHour === null) {
+    await setDoc(
+      doc(db, EMPLOYEES_COLLECTION, employee.empCode),
+      { extraRatePerHour: deleteField() },
+      { merge: true }
+    );
+  }
+
+  if (employee.linkedStaffId) {
+    await setDoc(
+      doc(db, 'staff', employee.linkedStaffId),
+      {
+        ...fields,
+        salary: pay.salaryAmount,
+        paidSalary: pay.salaryAmount,
+        extraRatePerHour: pay.extraRatePerHour === null ? deleteField() : pay.extraRatePerHour,
+        updatedAt: nowIso(),
+      },
+      { merge: true }
+    );
+  }
+}
+
+/**
+ * Saves the admin's corrections for one person's day — times, lunch, worked, kind, full
+ * day, extra, ₹ — as `dayOverride`. Creates the day if the person has no punches on it
+ * (a forgotten fingerprint, a day worked away from the shop). Raw punches are never
+ * touched, so clearing the override returns the day to what the machine recorded.
+ *
+ * `override === null` removes every correction.
+ */
+export async function saveDayOverride(input: {
+  empCode: string;
+  employeeName: string;
+  date: string;
+  override: DayOverride | null;
+  by: string;
+}): Promise<void> {
+  const id = recordId(input.empCode, input.date);
+  const before = (await getDoc(doc(db, RECORDS_COLLECTION, id))).data() as
+    | Record<string, unknown>
+    | undefined;
+
+  // Firestore rejects undefined; drop empty fields so "not set" is simply absent.
+  const clean: Record<string, unknown> = {};
+  if (input.override) {
+    for (const [key, value] of Object.entries(input.override)) {
+      if (value !== undefined && value !== '' && !(typeof value === 'number' && !Number.isFinite(value))) {
+        clean[key] = value;
+      }
+    }
+  }
+
+  const data: Record<string, unknown> = {
+    dayOverride: input.override ? { ...clean, by: input.by, at: nowIso() } : deleteField(),
+    updatedAt: nowIso(),
+  };
+  if (!before) {
+    Object.assign(data, {
+      empCode: input.empCode,
+      employeeName: input.employeeName,
+      date: input.date,
+      checkIn: (clean.checkIn as string) || '',
+      checkOut: (clean.checkOut as string) || '',
+      hoursWorked: 0,
+      punches: [],
+      status: clean.checkOut ? 'present' : 'incomplete',
+      source: 'manual',
+      createdAt: nowIso(),
+    });
+  }
+
+  await setDoc(doc(db, RECORDS_COLLECTION, id), data, { merge: true });
+
+  await logActivity({
+    action: before ? 'edit' : 'create',
+    entity: 'attendanceRecord',
+    entityId: id,
+    summary: input.override
+      ? `Corrected ${input.employeeName}'s day ${input.date}` +
+        (clean.note ? ` — ${clean.note}` : '')
+      : `Removed the corrections on ${input.employeeName}'s day ${input.date}`,
+    before: before?.dayOverride as Record<string, unknown> | undefined,
+    after: input.override ? clean : undefined,
+  });
+}
+
 export async function deleteRecord(id: string): Promise<void> {
   const before = (await getDoc(doc(db, RECORDS_COLLECTION, id))).data() as
     | Record<string, unknown>
@@ -546,6 +667,17 @@ export async function fetchAttendanceSettings(): Promise<AttendanceSettings> {
     weeklyOffDays: Array.isArray(saved.weeklyOffDays)
       ? saved.weeklyOffDays
       : DEFAULT_ATTENDANCE_SETTINGS.weeklyOffDays,
+    holidays: Array.isArray(saved.holidays)
+      ? saved.holidays.filter((holiday) => holiday && typeof holiday.date === 'string')
+      : [],
+    holidayFullDayMinutes:
+      Number(saved.holidayFullDayMinutes) > 0
+        ? Number(saved.holidayFullDayMinutes)
+        : DEFAULT_ATTENDANCE_SETTINGS.holidayFullDayMinutes,
+    extraMinMinutes:
+      Number.isFinite(Number(saved.extraMinMinutes)) && Number(saved.extraMinMinutes) >= 0
+        ? Number(saved.extraMinMinutes)
+        : DEFAULT_ATTENDANCE_SETTINGS.extraMinMinutes,
     updatedAt: saved.updatedAt,
     updatedBy: saved.updatedBy,
   };

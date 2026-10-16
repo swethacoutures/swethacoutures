@@ -201,11 +201,19 @@ const Attendance: React.FC = () => {
     };
   }, [loadAll]);
 
+  /*
+   * Payroll, an open employee and the pay dialog can each ask for different dates at once.
+   * The loaded window only ever GROWS to cover all of them — replacing it with the latest
+   * request would blank the payroll table behind an employee looking at another month.
+   */
   const handleNeedRange = useCallback((start: string, end: string) => {
-    const key = `${start}_${end}`;
+    const [prevStart, prevEnd] = payrollRangeRef.current ? payrollRangeRef.current.split('_') : [start, end];
+    const nextStart = start < prevStart ? start : prevStart;
+    const nextEnd = end > prevEnd ? end : prevEnd;
+    const key = `${nextStart}_${nextEnd}`;
     if (payrollRangeRef.current === key) return;
     payrollRangeRef.current = key;
-    setPayrollRange({ start, end });
+    setPayrollRange({ start: nextStart, end: nextEnd });
   }, []);
 
   return (
@@ -293,6 +301,8 @@ const Attendance: React.FC = () => {
             onNeedRange={handleNeedRange}
             settings={settings}
             onEditSettings={() => setSettingsOpen(true)}
+            onSettingsSaved={setSettings}
+            onChanged={() => loadAll(true)}
           />
         </TabsContent>
       </Tabs>

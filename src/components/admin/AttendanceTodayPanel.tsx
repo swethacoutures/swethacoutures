@@ -18,7 +18,8 @@ import {
   fetchEmployees,
   fetchRecords,
 } from '@/utils/attendance/attendanceStore';
-import { calculateSalary, formatCurrency, paidHoursForDay } from '@/utils/attendance/salaryCalc';
+import { calculateSalary, formatCurrency } from '@/utils/attendance/salaryCalc';
+import { computeDay, formatHM } from '@/utils/attendance/dayPay';
 import { todayKey } from '@/utils/attendance/punchFolding';
 import type {
   AttendanceEmployee,
@@ -108,7 +109,7 @@ const AttendanceTodayPanel: React.FC = () => {
       .filter((employee) => employee.active !== false)
       .map((employee) => {
         const record = byCode.get(employee.empCode);
-        const paidHours = record ? paidHoursForDay(record, settings) : 0;
+        const paidHours = record ? computeDay(employee, record, today, settings).workedMinutes / 60 : 0;
 
         // One day is just a one-day period, so the same maths that produces the monthly
         // payslip produces today's figure — no second definition of what an hour is worth.
@@ -275,7 +276,7 @@ const AttendanceTodayPanel: React.FC = () => {
                     </p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
                       Code {row.empCode}
-                      {!row.absent && row.paidHours > 0 ? ` · ${row.paidHours} hrs` : ''}
+                      {!row.absent && row.paidHours > 0 ? ` · ${formatHM(row.paidHours * 60)} worked` : ''}
                     </p>
                   </div>
 

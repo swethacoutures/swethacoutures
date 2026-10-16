@@ -3,6 +3,7 @@
  * can be reasoned about and tested in isolation from the UI that displays it.
  */
 import { buildDayTimeline } from './punchSessions';
+import { computeDay, computePeriod, formatHM, formatRupees } from './dayPay';
 import {
   DEFAULT_ATTENDANCE_SETTINGS,
   type AttendanceEmployee,
@@ -182,138 +183,46 @@ export function hoursBetween(checkIn?: string, checkOut?: string): number {
 }
 
 /**
- * Computes what an employee earned over a period from their attendance.
+ * What an employee earned over a period — a summary of `computePeriod` in ./dayPay.
  *
- * - daily   → rate x days present, whatever hours they did
- * - hourly  → rate x paid hours
- * - monthly → salary converted to an hourly rate, then paid on hours actually worked.
- *             Hours beyond a full month are overtime at the same rate.
+ * Kept for the screens that only need one figure (dashboard panel, Employees page,
+ * settlement dialog). The rules themselves live in dayPay.ts, day by day, so every screen
+ * that shows money shows the same money.
  */
 export function calculateSalary(
   employee: AttendanceEmployee,
   records: AttendanceRecord[],
   periodStart: string,
   periodEnd: string,
-  settings: AttendanceSettings = DEFAULT_ATTENDANCE_SETTINGS
+  settings: AttendanceSettings = DEFAULT_ATTENDANCE_SETTINGS,
+  today?: string
 ): SalaryBreakdown {
-  const inPeriod = records.filter(
-    (record) =>
-      record.empCode === employee.empCode &&
-      record.date >= periodStart &&
-      record.date <= periodEnd
-  );
-
-  const daysWorked = inPeriod.filter((record) => !!record.checkIn).length;
-  const hoursWorked = round2(
-    inPeriod.reduce((sum, record) => sum + (record.hoursWorked || 0), 0)
-  );
-  const paidHours = round2(
-    inPeriod.reduce((sum, record) => sum + paidHoursForDay(record, settings), 0)
-  );
-
+  const period = computePeriod(employee, records, periodStart, periodEnd, settings, today);
+  const { totals, rates } = period;
   const workingDays = countWorkingDays(periodStart, periodEnd, settings.weeklyOffDays);
-  const standardHours = settings.standardHoursPerDay || DEFAULT_ATTENDANCE_SETTINGS.standardHoursPerDay;
-  const expectedHours = round2(workingDays * standardHours);
-
-  /*
-   * Overtime is counted a day at a time, against THIS employee's standard day.
-   *
-   * A month-long comparison hides it: nine hours on Monday and seven on Tuesday nets to
-   * nothing, and the owner never learns that Monday ran long. Counting per day surfaces
-   * every late evening for approval. It does not change what anybody is paid — overtime
-   * goes at the same hourly rate, and those hours are already inside `paidHours` — it
-   * changes only what the shop is told about them.
-   */
-  const employeeStandardHours = employee.standardHoursPerDay || standardHours;
-  const overtimeHours = round2(
-    inPeriod.reduce(
-      (sum, record) => sum + overtimeHoursForDay(record, employeeStandardHours, settings),
-      0
-    )
-  );
-  const overtimeDays = inPeriod.filter(
-    (record) => overtimeHoursForDay(record, employeeStandardHours, settings) > 0
-  ).length;
 
   const base = {
-    daysWorked,
-    hoursWorked,
-    paidHours,
+    daysWorked: totals.daysWorked + totals.holidaysWorked,
+    hoursWorked: round2(totals.inShopMinutes / 60),
+    paidHours: round2(totals.workedMinutes / 60),
     workingDays,
-    expectedHours,
-    hourlyRate: 0,
-    overtimeHours,
-    overtimeDays,
-    overtimePay: 0,
+    expectedHours: round2((workingDays * rates.agreedMinutes) / 60),
+    hourlyRate: round2(rates.perMinute * 60),
+    overtimeHours: round2(totals.extraMinutes / 60),
+    overtimeDays: period.days.filter((day) => day.extraMinutes > 0).length,
+    overtimePay: totals.extraPay,
   };
 
-  if (!employee.salaryMode || !employee.salaryAmount || employee.salaryAmount <= 0) {
+  if (period.needsSetup) {
     return { ...base, amount: 0, needsSetup: true, formula: 'Salary not configured' };
   }
 
-  const rate = employee.salaryAmount;
+  const parts = [`${totals.daysWorked} day${totals.daysWorked === 1 ? '' : 's'} · worked ${formatHM(totals.workedMinutes)}`];
+  parts.push(`day pay ${formatRupees(totals.basePay)}`);
+  if (totals.extraPay > 0) parts.push(`extra ${formatHM(totals.extraMinutes)} = ${formatRupees(totals.extraPay)}`);
+  if (totals.holidayPay > 0) parts.push(`holiday work ${formatRupees(totals.holidayPay)}`);
 
-  switch (employee.salaryMode) {
-    case 'daily':
-      return {
-        ...base,
-        amount: round2(rate * daysWorked),
-        needsSetup: false,
-        formula: `₹${rate}/day × ${daysWorked} day${daysWorked === 1 ? '' : 's'} present`,
-      };
-
-    case 'hourly':
-      return {
-        ...base,
-        hourlyRate: rate,
-        // Overtime is already inside `paidHours`; this only breaks out what it was worth.
-        overtimePay: round2(rate * overtimeHours),
-        amount: round2(rate * paidHours),
-        needsSetup: false,
-        formula: `₹${rate}/hr × ${paidHours} hr worked`,
-      };
-
-    /**
-     * Monthly is paid by the hour, derived from the salary.
-     *
-     * The month's salary buys a month's hours, so one hour is worth
-     * salary ÷ (working days × standard hours). Pay then follows the hours actually
-     * worked: arriving late and staying on still earns a full day, leaving early docks
-     * only the hours missed, and hours beyond a full month are paid at the same rate
-     * rather than being given away.
-     */
-    case 'monthly': {
-      if (expectedHours === 0) {
-        return { ...base, amount: 0, needsSetup: false, formula: 'No working days in period' };
-      }
-
-      /**
-       * The multiplication uses the exact rate, not the rounded one.
-       *
-       * ₹10,000 / 208 hrs is ₹48.0769…; rounding that to ₹48.08 before multiplying makes
-       * exactly half a month pay ₹5,000.32 instead of ₹5,000. The rounded figure is only
-       * ever shown, never used in the arithmetic.
-       */
-      const exactRate = rate / expectedHours;
-      const hourlyRate = round2(exactRate);
-      const overtimePay = round2(exactRate * overtimeHours);
-      const amount = round2(exactRate * paidHours);
-
-      return {
-        ...base,
-        hourlyRate,
-        overtimePay,
-        amount,
-        needsSetup: false,
-        formula:
-          `₹${rate}/month ÷ ${expectedHours} hrs = ₹${hourlyRate}/hr × ${paidHours} hrs worked` +
-          (overtimeHours > 0 ? ` (incl. ${overtimeHours} hrs overtime)` : ''),
-      };
-    }
-
-    default:
-      return { ...base, amount: 0, needsSetup: true, formula: 'Unknown salary mode' };
-  }
+  return { ...base, amount: totals.total, needsSetup: false, formula: parts.join(' · ') };
 }
 
 /** First and last day of a 'YYYY-MM' month, as date keys. */

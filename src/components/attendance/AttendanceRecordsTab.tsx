@@ -29,8 +29,9 @@ import type {
 } from '@/utils/attendance/types';
 import RecordEditDialog from './RecordEditDialog';
 import BulkDeleteDialog, { type DeleteScope } from './BulkDeleteDialog';
+import DayEditDialog from './DayEditDialog';
 import { buildDayTimeline, type WorkPeriod } from '@/utils/attendance/punchSessions';
-import { paidHoursForDay } from '@/utils/attendance/salaryCalc';
+import { computeDay, formatHM, type DayPay } from '@/utils/attendance/dayPay';
 
 interface AttendanceRecordsTabProps {
   records: AttendanceRecord[];
@@ -82,6 +83,26 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<AttendanceRecord | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [editingDay, setEditingDay] = useState<AttendanceRecord | null>(null);
+  const employeeByCode = useMemo(
+    () => new Map(employees.map((employee) => [employee.empCode, employee])),
+    [employees]
+  );
+  /** The person behind a row; a bare device number gets an unpaid stand-in. */
+  const employeeFor = React.useCallback(
+    (record: AttendanceRecord): AttendanceEmployee =>
+      employeeByCode.get(record.empCode) || {
+        id: record.empCode,
+        empCode: record.empCode,
+        name: nameOf(record),
+        salaryMode: null,
+        salaryAmount: 0,
+        standardHoursPerDay: 0,
+        active: true,
+        source: 'device',
+      },
+    [employeeByCode, nameOf]
+  );
   const confirm = useConfirm();
 
   const filtered = useMemo(() => {
@@ -110,19 +131,22 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
   const rows = useMemo(
     () =>
       filtered.map((record) => {
-        const paidHours = paidHoursForDay(record, settings);
-        const corrected = typeof record.overrideHours === 'number' || !!record.manuallyEdited;
+        const day: DayPay = computeDay(employeeFor(record), record, record.date, settings);
+        const paidHours = day.workedMinutes / 60;
+        const corrected =
+          typeof record.overrideHours === 'number' || !!record.manuallyEdited || day.edited;
 
         if (corrected || (record.punches || []).length < 2) {
           const periods: WorkPeriod[] =
-            record.checkIn && record.checkOut
-              ? [{ checkIn: record.checkIn, checkOut: record.checkOut, minutes: 0 }]
+            day.checkIn && day.checkOut
+              ? [{ checkIn: day.checkIn, checkOut: day.checkOut, minutes: 0 }]
               : [];
           return {
             record,
+            day,
             paidHours,
             periods,
-            openCheckIn: record.checkIn && !record.checkOut ? record.checkIn : undefined,
+            openCheckIn: day.checkIn && !day.checkOut ? day.checkIn : undefined,
             assumed: false,
           };
         }
@@ -130,20 +154,21 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
         const timeline = buildDayTimeline(record.punches || [], settings);
         return {
           record,
+          day,
           paidHours,
           periods: timeline.periods,
           openCheckIn: timeline.openCheckIn,
           assumed: timeline.assumed,
         };
       }),
-    [filtered, settings]
+    [filtered, settings, employeeFor]
   );
 
   const totals = useMemo(
     () => ({
       days: rows.filter((row) => !!row.record.checkIn).length,
-      hours: Math.round(rows.reduce((sum, row) => sum + (row.record.hoursWorked || 0), 0) * 100) / 100,
-      paid: Math.round(rows.reduce((sum, row) => sum + row.paidHours, 0) * 100) / 100,
+      inShop: rows.reduce((sum, row) => sum + row.day.inShopMinutes, 0),
+      worked: rows.reduce((sum, row) => sum + row.day.workedMinutes, 0),
       incomplete: rows.filter((row) => !!row.openCheckIn).length,
     }),
     [rows]
@@ -208,7 +233,7 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
             <Clock className="h-5 w-5 shrink-0 text-gray-400" />
             <div className="min-w-0">
               <p className="text-xs text-gray-500">Time in the shop</p>
-              <p className="text-lg font-bold text-gray-900 dark:text-gray-100">{totals.hours}</p>
+              <p className="text-lg font-bold tabular-nums text-gray-900 dark:text-gray-100">{formatHM(totals.inShop)}</p>
             </div>
           </CardContent>
         </Card>
@@ -218,9 +243,9 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
           <CardContent className="flex items-center gap-3 p-4">
             <Wallet className="h-5 w-5 shrink-0 text-emerald-600" />
             <div className="min-w-0">
-              <p className="text-xs text-emerald-700 dark:text-emerald-400">Paid hours</p>
-              <p className="text-lg font-bold text-emerald-800 dark:text-emerald-200">
-                {totals.paid}
+              <p className="text-xs text-emerald-700 dark:text-emerald-400">Worked (after lunch)</p>
+              <p className="text-lg font-bold tabular-nums text-emerald-800 dark:text-emerald-200">
+                {formatHM(totals.worked)}
               </p>
             </div>
           </CardContent>
@@ -295,8 +320,10 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                   <TableHead>Employee</TableHead>
                   <TableHead>Date</TableHead>
                   <TableHead>Periods (check-in → check-out)</TableHead>
-                  <TableHead className="hidden text-right sm:table-cell">In the shop</TableHead>
-                  <TableHead className="text-right">Paid hours</TableHead>
+                  <TableHead className="text-right">In shop</TableHead>
+                  <TableHead className="text-right">Lunch</TableHead>
+                  <TableHead className="text-right">Worked</TableHead>
+                  <TableHead className="text-right">Extra / short</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -304,18 +331,18 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-10 text-center text-gray-500">
+                    <TableCell colSpan={9} className="py-10 text-center text-gray-500">
                       Loading attendance…
                     </TableCell>
                   </TableRow>
                 ) : filtered.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-10 text-center text-gray-500">
+                    <TableCell colSpan={9} className="py-10 text-center text-gray-500">
                       No attendance records for this period.
                     </TableCell>
                   </TableRow>
                 ) : (
-                  rows.map(({ record, paidHours, periods, openCheckIn, assumed }) => (
+                  rows.map(({ record, day, periods, openCheckIn, assumed }) => (
                     <TableRow key={record.id}>
                       <TableCell>
                         <div className="font-medium text-gray-900 dark:text-gray-100">
@@ -348,11 +375,47 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="hidden text-right text-gray-500 sm:table-cell">
-                        {record.hoursWorked ? record.hoursWorked.toFixed(2) : '—'}
+                      <TableCell className="text-right tabular-nums text-gray-500">
+                        {day.inShopMinutes ? formatHM(day.inShopMinutes) : '—'}
                       </TableCell>
-                      <TableCell className="text-right font-semibold text-emerald-700 dark:text-emerald-400">
-                        {paidHours ? paidHours.toFixed(2) : '—'}
+                      <TableCell className="text-right tabular-nums text-gray-500">
+                        {day.status === 'worked' && day.lunchMinutes ? (
+                          <span className="whitespace-nowrap">
+                            −{formatHM(day.lunchMinutes)}
+                            <span className="block text-[0.7rem]">
+                              {day.lunchSource === 'punched'
+                                ? `${day.lunchFrom}→${day.lunchTo}`
+                                : day.lunchSource === 'admin'
+                                  ? 'set by you'
+                                  : 'not punched'}
+                            </span>
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {day.status === 'worked' ? formatHM(day.workedMinutes) : '—'}
+                        {day.status === 'worked' && (
+                          <span className="block text-[0.7rem] font-normal text-gray-500">
+                            of {formatHM(day.agreedMinutes)}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {day.status !== 'worked' ? (
+                          '—'
+                        ) : day.calendar !== 'work' ? (
+                          <span className="text-sky-700 dark:text-sky-400">{day.holidayName || 'Sunday'}</span>
+                        ) : day.rawExtraMinutes > 0 ? (
+                          <span className={day.extraMinutes ? 'font-medium text-amber-700 dark:text-amber-400' : 'text-gray-500'}>
+                            +{formatHM(day.rawExtraMinutes)}
+                          </span>
+                        ) : day.shortMinutes > 0 ? (
+                          <span className="text-red-600 dark:text-red-400">−{formatHM(day.shortMinutes)}</span>
+                        ) : (
+                          '—'
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
@@ -366,8 +429,8 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                             </Badge>
                           )}
                           {openCheckIn || record.status === 'incomplete' ? (
-                            <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
-                              No check-out
+                            <Badge variant="outline" className="whitespace-nowrap border-amber-300 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                              {day.flags.length === 0 && day.status === 'no-checkout' ? 'At work' : 'No check-out'}
                             </Badge>
                           ) : (
                             <Badge variant="outline" className="border-green-300 bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-300">
@@ -395,10 +458,8 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => {
-                              setEditing(record);
-                              setDialogOpen(true);
-                            }}
+                            onClick={() => setEditingDay(record)}
+                            aria-label={`Edit ${nameOf(record)} ${record.date}`}
                           >
                             <Pencil className="h-4 w-4" />
                           </Button>
@@ -429,7 +490,7 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
             No attendance records for this period.
           </p>
         ) : (
-          rows.map(({ record, paidHours, periods, openCheckIn, assumed }) => (
+          rows.map(({ record, day, periods, openCheckIn, assumed }) => (
             <Card key={record.id}>
               <CardContent className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-2">
@@ -445,10 +506,7 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                     <Button
                       size="sm"
                       variant="ghost"
-                      onClick={() => {
-                        setEditing(record);
-                        setDialogOpen(true);
-                      }}
+                      onClick={() => setEditingDay(record)}
                       aria-label={`Edit ${nameOf(record)}`}
                     >
                       <Pencil className="h-4 w-4" />
@@ -488,13 +546,16 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
 
                 <div className="flex items-center justify-between gap-3 text-sm">
                   <span className="text-gray-500">
-                    In the shop{' '}
+                    In shop{' '}
                     <span className="font-medium text-gray-700 dark:text-gray-300">
-                      {record.hoursWorked ? record.hoursWorked.toFixed(2) : '—'}
+                      {day.inShopMinutes ? formatHM(day.inShopMinutes) : '—'}
                     </span>
+                    {day.status === 'worked' && day.lunchMinutes > 0 && (
+                      <> · lunch −{formatHM(day.lunchMinutes)}</>
+                    )}
                   </span>
                   <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                    Paid {paidHours ? paidHours.toFixed(2) : '—'}
+                    Worked {day.status === 'worked' ? formatHM(day.workedMinutes) : '—'}
                   </span>
                 </div>
 
@@ -505,8 +566,8 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                     </Badge>
                   )}
                   {openCheckIn || record.status === 'incomplete' ? (
-                    <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
-                      No check-out
+                    <Badge variant="outline" className="whitespace-nowrap border-amber-300 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                      {day.flags.length === 0 && day.status === 'no-checkout' ? 'At work' : 'No check-out'}
                     </Badge>
                   ) : (
                     <Badge variant="outline" className="border-green-300 bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-300">
@@ -537,6 +598,16 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
         onOpenChange={setDialogOpen}
         record={editing}
         employees={employees}
+        onSaved={onChanged}
+      />
+
+      <DayEditDialog
+        open={editingDay !== null}
+        onOpenChange={(open) => !open && setEditingDay(null)}
+        employee={editingDay ? employeeFor(editingDay) : null}
+        date={editingDay?.date || null}
+        record={editingDay || undefined}
+        settings={settings}
         onSaved={onChanged}
       />
 

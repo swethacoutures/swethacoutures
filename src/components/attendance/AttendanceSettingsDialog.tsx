@@ -56,10 +56,6 @@ const AttendanceSettingsDialog: React.FC<AttendanceSettingsDialogProps> = ({
   }, [open, settings]);
 
   const workingDaysPerWeek = 7 - draft.weeklyOffDays.length;
-  // A 26-day month is the usual six-day-week figure; used only for the illustration.
-  const exampleWorkingDays = Math.round((workingDaysPerWeek * 52) / 12);
-  const exampleHours = exampleWorkingDays * (draft.standardHoursPerDay || 0);
-  const exampleRate = exampleHours > 0 ? 10000 / exampleHours : 0;
 
   const toggleDay = (day: number) => {
     setDraft((prev) => ({
@@ -146,7 +142,7 @@ const AttendanceSettingsDialog: React.FC<AttendanceSettingsDialogProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="standard-hours">Paid hours per day</Label>
+              <Label htmlFor="standard-hours">Agreed hours a day (default)</Label>
               <Input
                 id="standard-hours"
                 type="number"
@@ -160,7 +156,7 @@ const AttendanceSettingsDialog: React.FC<AttendanceSettingsDialogProps> = ({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="break-minutes">Unpaid break (minutes)</Label>
+              <Label htmlFor="break-minutes">Lunch if not punched (min)</Label>
               <Input
                 id="break-minutes"
                 type="number"
@@ -173,9 +169,9 @@ const AttendanceSettingsDialog: React.FC<AttendanceSettingsDialogProps> = ({
             </div>
           </div>
           <p className="-mt-2 text-xs text-gray-500">
-            Used only when someone did not punch out for lunch. In at 9:00, out at 18:00 with a
-            60-minute break is {Math.max(0, 9 - draft.breakMinutes / 60)} paid hours. When the
-            punches do show them leaving and coming back, the real gap is used instead.
+            Defaults for anyone whose own pay settings do not say. Each employee can have their
+            own agreed hours and lunch (Payroll → click the name → Edit pay). When the punches show
+            them going for lunch and coming back, the real time away is used instead.
           </p>
 
           <div className="grid grid-cols-2 gap-3">
@@ -213,6 +209,40 @@ const AttendanceSettingsDialog: React.FC<AttendanceSettingsDialogProps> = ({
             minutes is not a lunch break.
           </p>
 
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="holiday-full">Holiday: full day after (hours)</Label>
+              <Input
+                id="holiday-full"
+                type="number"
+                min={1}
+                max={24}
+                step={0.5}
+                value={(draft.holidayFullDayMinutes ?? 360) / 60}
+                onChange={(e) =>
+                  setDraft({ ...draft, holidayFullDayMinutes: Math.round(Number(e.target.value) * 60) })
+                }
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="extra-min">Extra time counts from (min)</Label>
+              <Input
+                id="extra-min"
+                type="number"
+                min={0}
+                max={120}
+                step={5}
+                value={draft.extraMinMinutes ?? 15}
+                onChange={(e) => setDraft({ ...draft, extraMinMinutes: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+          <p className="-mt-2 text-xs text-gray-500">
+            Working on a Sunday or holiday for {((draft.holidayFullDayMinutes ?? 360) / 60)} hours
+            earns a full day's pay; less is paid for the time worked. Extra time shorter than{' '}
+            {draft.extraMinMinutes ?? 15} minutes is not paid.
+          </p>
+
           <div className="space-y-2">
             <Label>Weekly days off</Label>
             <div className="flex flex-wrap gap-2">
@@ -243,18 +273,15 @@ const AttendanceSettingsDialog: React.FC<AttendanceSettingsDialogProps> = ({
           <Card className="border-purple-200 bg-purple-50 dark:border-purple-900 dark:bg-purple-950/30">
             <CardContent className="space-y-1 p-4 text-sm">
               <p className="font-semibold text-gray-900 dark:text-gray-100">
-                Worked example — someone on ₹10,000 a month
+                Example — ₹1,000 a day for {draft.standardHoursPerDay} hours
               </p>
               <p className="text-gray-700 dark:text-gray-300">
-                ≈{exampleWorkingDays} working days × {draft.standardHoursPerDay} hrs ={' '}
-                <strong>{exampleHours} hrs</strong> a month
-              </p>
-              <p className="text-gray-700 dark:text-gray-300">
-                ₹10,000 ÷ {exampleHours} hrs = <strong>{formatCurrency(Math.round(exampleRate * 100) / 100)}</strong> per hour
+                One hour is worth <strong>{formatCurrency(Math.round((1000 / (draft.standardHoursPerDay || 1)) * 100) / 100)}</strong>.
+                A short day is cut by the minutes missed; extra time is added at the same rate.
               </p>
               <p className="pt-1 text-xs text-gray-600 dark:text-gray-400">
-                Pay follows the hours actually worked. A short month pays less than ₹10,000, and
-                hours beyond a full month are paid at the same rate as overtime.
+                Monthly salary: salary ÷ working days in that month = one day's value. Sundays and
+                holidays are inside the salary; working one is paid on top.
               </p>
             </CardContent>
           </Card>
@@ -263,7 +290,7 @@ const AttendanceSettingsDialog: React.FC<AttendanceSettingsDialogProps> = ({
         <DialogFooter className="gap-2 sm:gap-0">
           <Button
             variant="ghost"
-            onClick={() => setDraft({ ...DEFAULT_ATTENDANCE_SETTINGS })}
+            onClick={() => setDraft({ ...DEFAULT_ATTENDANCE_SETTINGS, holidays: draft.holidays })}
             disabled={saving}
           >
             Reset to defaults

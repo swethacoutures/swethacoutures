@@ -43,6 +43,10 @@ export interface SalarySettlement {
   daysWorked: number;
   paidHours: number;
   salaryMode: SalaryMode | null;
+  /** Added on top of what was earned (festival bonus, incentive). */
+  bonus?: number;
+  /** Taken off what was earned (an advance given earlier, damage, a loan instalment). */
+  deduction?: number;
   /** Free text — "advance", "weekly settlement", a cheque number. */
   note?: string;
   status: 'paid' | 'reverted';
@@ -100,9 +104,18 @@ export function settledInRange(
         entry.periodStart >= periodStart &&
         entry.periodEnd <= periodEnd
     )
-    .reduce((sum, entry) => sum + (entry.amount || 0), 0);
+    .reduce((sum, entry) => sum + earningsCovered(entry), 0);
 
   return Math.round(total * 100) / 100;
+}
+
+/**
+ * How much of the EARNINGS a settlement paid off. A bonus is paid on top of earnings and a
+ * deduction (an advance already given) is taken from them, so ₹7,500 handed over with a
+ * ₹500 deduction settles ₹8,000 of earnings — nothing is left owing.
+ */
+export function earningsCovered(entry: Pick<SalarySettlement, 'amount' | 'bonus' | 'deduction'>): number {
+  return (entry.amount || 0) - (entry.bonus || 0) + (entry.deduction || 0);
 }
 
 export async function recordSettlement(input: {
@@ -115,17 +128,22 @@ export async function recordSettlement(input: {
   daysWorked: number;
   paidHours: number;
   salaryMode: SalaryMode | null;
+  bonus?: number;
+  deduction?: number;
   note?: string;
   paidBy: string;
 }): Promise<void> {
   await addDoc(collection(db, SETTLEMENTS_COLLECTION), {
     ...input,
+    bonus: input.bonus || 0,
+    deduction: input.deduction || 0,
     note: input.note || '',
     status: 'paid',
     paidAt: nowIso(),
   });
 
-  const partial = input.amount < input.earned;
+  const due = input.earned + (input.bonus || 0) - (input.deduction || 0);
+  const partial = input.amount < due;
   await logActivity({
     action: 'pay',
     entity: 'salaryPayment',
@@ -133,8 +151,16 @@ export async function recordSettlement(input: {
     summary:
       `Settled ₹${input.amount} to ${input.employeeName} for ` +
       `${input.periodStart} → ${input.periodEnd}` +
-      (partial ? ` (part payment of ₹${input.earned} earned)` : ''),
-    after: { amount: input.amount, earned: input.earned, daysWorked: input.daysWorked },
+      (input.bonus ? ` · bonus ₹${input.bonus}` : '') +
+      (input.deduction ? ` · deduction ₹${input.deduction}` : '') +
+      (partial ? ` (part payment of ₹${due} due)` : ''),
+    after: {
+      amount: input.amount,
+      earned: input.earned,
+      bonus: input.bonus || 0,
+      deduction: input.deduction || 0,
+      daysWorked: input.daysWorked,
+    },
   });
 }
 

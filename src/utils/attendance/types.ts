@@ -2,6 +2,44 @@
 
 export type SalaryMode = 'monthly' | 'daily' | 'hourly';
 
+export type PayCycle = 'weekly' | 'monthly';
+
+/** What kind of day the admin says this was, overriding the calendar. */
+export type DayKind = 'work' | 'holiday' | 'leave' | 'absent';
+
+/**
+ * Everything an admin can set by hand on one person's day. Every field is optional and
+ * only the ones present win over the calculation, so the raw punches stay the source of
+ * truth for everything the admin did not touch.
+ */
+export interface DayOverride {
+  /** 'HH:mm' — corrected arrival / departure. */
+  checkIn?: string;
+  checkOut?: string;
+  /** Lunch to take off, in minutes, instead of the punched or assumed one. */
+  lunchMinutes?: number;
+  /** Worked time in minutes, instead of in-shop minus lunch. */
+  workedMinutes?: number;
+  /** Treat the day as a working day, a holiday, paid nothing (leave/absent). */
+  kind?: DayKind;
+  /** Pay the full day however long it ran. Extra hours are still added. */
+  payFullDay?: boolean;
+  /** Do not pay the extra hours on this day. */
+  noExtra?: boolean;
+  /** ₹ for the whole day, beating every rule above. */
+  amount?: number;
+  note?: string;
+  by?: string;
+  at?: string;
+}
+
+/** A shop holiday declared by the admin — a festival, a closure. Sundays need no entry. */
+export interface ShopHoliday {
+  /** 'YYYY-MM-DD' */
+  date: string;
+  name: string;
+}
+
 /**
  * One unique person tracked by the fingerprint device.
  * Firestore doc ID = empCode — the numeric user PIN assigned on the fingerprint device.
@@ -21,6 +59,18 @@ export interface AttendanceEmployee {
   linkedStaffId?: string;
   /** 'device' = created by a punch arriving over ADMS from the office terminal. */
   source: 'manual' | 'device';
+  /**
+   * How often this person is settled. Defaults by pay type: daily wage → weekly,
+   * monthly salary → monthly. Only filters and groups the Payroll screen; pay is per day.
+   */
+  payCycle?: PayCycle;
+  /**
+   * Lunch taken off a day on which nobody punched out for lunch. Per person, because some
+   * staff never punch for lunch and some never take one. Falls back to the shop rule.
+   */
+  lunchIfNotPunchedMinutes?: number;
+  /** ₹ per extra hour. Unset = the same hourly rate as a normal day (day pay ÷ agreed hours). */
+  extraRatePerHour?: number;
   firstSeenAt?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -60,6 +110,8 @@ export interface AttendanceRecord {
    * `undefined` means "no override". Zero is a real value: a day paid nothing on purpose.
    */
   overrideHours?: number;
+  /** The admin's corrections for this day. See `DayOverride`. */
+  dayOverride?: DayOverride;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -123,18 +175,27 @@ export interface AttendanceSettings {
   minBreakMinutes: number;
   /** Weekday numbers that are not working days. 0 = Sunday. */
   weeklyOffDays: number[];
+  /** Festivals and closures. Paid inside a monthly salary; working one earns holiday pay. */
+  holidays?: ShopHoliday[];
+  /** Minutes of work on a Sunday or holiday that earn a full day's pay. Less is pro-rata. */
+  holidayFullDayMinutes?: number;
+  /** Extra time shorter than this is not paid — a few minutes past closing is not overtime. */
+  extraMinMinutes?: number;
   updatedAt?: string;
   updatedBy?: string;
 }
 
 export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
-  officeStartTime: '09:00',
-  officeEndTime: '18:00',
-  standardHoursPerDay: 8,
+  officeStartTime: '10:00',
+  officeEndTime: '20:00',
+  standardHoursPerDay: 9,
   breakMinutes: 60,
   minPunchGapMinutes: 5,
   minBreakMinutes: 20,
   weeklyOffDays: [0],
+  holidays: [],
+  holidayFullDayMinutes: 360,
+  extraMinMinutes: 15,
 };
 
 /**
