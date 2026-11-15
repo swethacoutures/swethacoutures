@@ -20,6 +20,115 @@ export function toDateKey(date: Date): string {
 
 export const todayKey = () => toDateKey(new Date());
 
+/**
+ * The work day starts at 05:00, not at midnight.
+ *
+ * Someone who comes in at 09:00 and leaves at 01:10 worked ONE day. Grouped by calendar date,
+ * the 01:10 punch-out became the next day's first punch, read as a check-in, and both days
+ * came out wrong. So a punch before 05:00 belongs to the previous work day and is stored as
+ * '25:10' (hours past that day's midnight). Two-digit hours keep sorting and the minute maths
+ * right with no other change. Nobody starts work in this shop before 5 am.
+ *
+ * The same rule is in api/_deviceIngest.ts (it must stay import-free). Change both together.
+ */
+export const WORK_DAY_START_HOUR = 5;
+
+/** The day before a 'YYYY-MM-DD' key. */
+export function previousDateKey(dateKey: string): string {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return toDateKey(new Date(year, month - 1, day - 1));
+}
+
+/** A punch's calendar date + 'HH:mm' → the work day it belongs to, and its time in that day. */
+export function toWorkDay(date: string, time: string): { date: string; time: string } {
+  const hour = Number(time.slice(0, 2));
+  if (Number.isNaN(hour) || hour >= WORK_DAY_START_HOUR) return { date, time };
+  return { date: previousDateKey(date), time: `${String(hour + 24).padStart(2, '0')}${time.slice(2)}` };
+}
+
+/** True for a 'HH:mm' that is really after midnight on the next calendar day ('25:10'). */
+export function isNextDayTime(time?: string): boolean {
+  return Number(String(time || '').slice(0, 2)) >= 24;
+}
+
+/** '25:10' → '01:10 (next day)'; any normal time is returned as it is. For showing only. */
+export function showClock(time?: string): string {
+  if (!time) return '';
+  if (!isNextDayTime(time)) return time;
+  const hour = Number(time.slice(0, 2)) - 24;
+  return `${String(hour).padStart(2, '0')}${time.slice(2, 5)} (next day)`;
+}
+
+/** A leave time typed or stored as '01:10' that is after midnight → '25:10'. */
+export function asNightLeave(time: string): string {
+  const hour = Number(time.slice(0, 2));
+  if (Number.isNaN(hour) || hour >= WORK_DAY_START_HOUR) return time;
+  return `${String(hour + 24).padStart(2, '0')}${time.slice(2)}`;
+}
+
+/**
+ * Moves punches saved on the wrong day (before the 05:00 rule existed) to the night before.
+ *
+ * Records written earlier hold a 01:10 punch-out as the NEXT day's first punch. This puts it
+ * back on the day it ended, as '25:10', when the records are read — no database write. A
+ * record an admin corrected by hand is left exactly as it is. A record left with no punches
+ * at all (it only ever held the after-midnight punch) is dropped.
+ */
+export function moveNightPunches(records: AttendanceRecord[]): AttendanceRecord[] {
+  const byId = new Map(records.map((record) => [`${record.empCode}_${record.date}`, { ...record }]));
+  const dropped = new Set<string>();
+
+  for (const record of records) {
+    const early = (record.punches || []).filter(
+      (time) => time && !isNextDayTime(time) && Number(time.slice(0, 2)) < WORK_DAY_START_HOUR
+    );
+    if (early.length === 0 || record.manuallyEdited || record.dayOverride) continue;
+
+    const sourceKey = `${record.empCode}_${record.date}`;
+    const source = byId.get(sourceKey)!;
+    const remaining = (source.punches || []).filter((time) => !early.includes(time));
+
+    const targetDate = previousDateKey(record.date);
+    const targetKey = `${record.empCode}_${targetDate}`;
+    const target = byId.get(targetKey) || ({
+      id: targetKey,
+      empCode: record.empCode,
+      employeeName: record.employeeName,
+      date: targetDate,
+      checkIn: '',
+      checkOut: '',
+      hoursWorked: 0,
+      status: 'incomplete',
+      punches: [],
+      source: record.source,
+      manuallyEdited: false,
+      createdAt: record.createdAt,
+    } as AttendanceRecord);
+
+    target.punches = [...new Set([...(target.punches || []), ...early.map(asNightLeave)])].sort();
+    if (!target.manuallyEdited) refreshEnds(target);
+    byId.set(targetKey, target);
+
+    if (remaining.length === 0) {
+      dropped.add(sourceKey);
+    } else {
+      source.punches = remaining;
+      refreshEnds(source);
+    }
+  }
+
+  return [...byId.entries()].filter(([key]) => !dropped.has(key)).map(([, record]) => record);
+}
+
+/** First punch in, last punch out, hours between — the same reading as the fold below. */
+function refreshEnds(record: AttendanceRecord) {
+  const sorted = [...new Set((record.punches || []).filter(Boolean))].sort();
+  record.checkIn = sorted[0] || '';
+  record.checkOut = sorted.length > 1 ? sorted[sorted.length - 1] : '';
+  record.hoursWorked = hoursBetween(record.checkIn, record.checkOut);
+  record.status = record.checkOut ? 'present' : 'incomplete';
+}
+
 /** Minutes between two 'HH:mm' times, as decimal hours. */
 function hoursBetween(checkIn?: string, checkOut?: string): number {
   if (!checkIn || !checkOut) return 0;
@@ -63,8 +172,10 @@ export function foldPunchesIntoRecords(
   const byEmployeeDay = new Map<string, { empCode: string; date: string; times: string[] }>();
 
   for (const punch of punches) {
-    const parts = splitPunchTime(punch.punchTime);
-    if (!parts) continue;
+    const split = splitPunchTime(punch.punchTime);
+    if (!split) continue;
+    // A punch before 05:00 closes the previous work day (see WORK_DAY_START_HOUR).
+    const parts = toWorkDay(split.date, split.time);
 
     const key = `${punch.empCode}_${parts.date}`;
     const entry = byEmployeeDay.get(key) || { empCode: punch.empCode, date: parts.date, times: [] };

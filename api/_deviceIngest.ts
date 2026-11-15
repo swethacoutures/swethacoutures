@@ -909,6 +909,23 @@ export async function applyUserInfoNames(
 /* --------------------------------------------------------------------- punches */
 
 /**
+ * The work day starts at 05:00, not midnight: a 01:10 punch-out closes the PREVIOUS day and
+ * is stored there as '25:10'. Grouped by calendar date it became the next day's first punch
+ * (a check-in) and broke both days. Same rule as src/utils/attendance/punchFolding.ts
+ * (`toWorkDay`); this module must stay import-free, so change both together.
+ */
+const WORK_DAY_START_HOUR = 5;
+
+export function toWorkDay(date: string, time: string): { date: string; time: string } {
+  const hour = Number(time.slice(0, 2));
+  if (Number.isNaN(hour) || hour >= WORK_DAY_START_HOUR) return { date, time };
+  const [year, month, day] = date.split('-').map(Number);
+  const previous = new Date(Date.UTC(year, month - 1, day - 1));
+  const key = `${previous.getUTCFullYear()}-${String(previous.getUTCMonth() + 1).padStart(2, '0')}-${String(previous.getUTCDate()).padStart(2, '0')}`;
+  return { date: key, time: `${String(hour + 24).padStart(2, '0')}${time.slice(2)}` };
+}
+
+/**
  * Collapses punches into one record per employee per day — the shape the app's Records and
  * Payroll tabs read.
  *
@@ -925,9 +942,10 @@ export async function foldIntoDayRecords(
 
   for (const row of rows) {
     const empCode = safeId(row.userPin);
-    const id = `${empCode}_${row.normalised.date}`;
-    const entry = byDay.get(id) || { empCode, date: row.normalised.date, times: new Set<string>() };
-    entry.times.add(row.normalised.time);
+    const { date, time } = toWorkDay(row.normalised.date, row.normalised.time);
+    const id = `${empCode}_${date}`;
+    const entry = byDay.get(id) || { empCode, date, times: new Set<string>() };
+    entry.times.add(time);
     byDay.set(id, entry);
   }
 

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { showClock } from '@/utils/attendance/punchFolding';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -362,14 +363,14 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                             {periods.map((period, index) => (
                               <div key={`${period.checkIn}-${index}`} className="whitespace-nowrap">
                                 <span className="text-gray-400">{index + 1}.</span>{' '}
-                                {period.checkIn} <span className="text-gray-400">→</span>{' '}
-                                {period.checkOut}
+                                {showClock(period.checkIn)} <span className="text-gray-400">→</span>{' '}
+                                {showClock(period.checkOut)}
                               </div>
                             ))}
                             {openCheckIn && (
                               <div className="whitespace-nowrap text-amber-700 dark:text-amber-400">
                                 <span className="opacity-60">{periods.length + 1}.</span>{' '}
-                                {openCheckIn} <span className="opacity-60">→</span> ?
+                                {showClock(openCheckIn)} <span className="opacity-60">→</span> ?
                               </div>
                             )}
                           </div>
@@ -530,13 +531,13 @@ const AttendanceRecordsTab: React.FC<AttendanceRecordsTabProps> = ({
                     <div className="flex flex-col gap-0.5">
                       {periods.map((period, index) => (
                         <div key={`${period.checkIn}-${index}`}>
-                          <span className="text-gray-400">{index + 1}.</span> {period.checkIn}{' '}
-                          <span className="text-gray-400">→</span> {period.checkOut}
+                          <span className="text-gray-400">{index + 1}.</span> {showClock(period.checkIn)}{' '}
+                          <span className="text-gray-400">→</span> {showClock(period.checkOut)}
                         </div>
                       ))}
                       {openCheckIn && (
                         <div className="text-amber-700 dark:text-amber-400">
-                          <span className="opacity-60">{periods.length + 1}.</span> {openCheckIn}{' '}
+                          <span className="opacity-60">{periods.length + 1}.</span> {showClock(openCheckIn)}{' '}
                           <span className="opacity-60">→</span> ?
                         </div>
                       )}

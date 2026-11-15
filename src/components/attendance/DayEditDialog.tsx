@@ -6,6 +6,7 @@
  * it is saved rather than discovered on the payslip.
  */
 import React, { useEffect, useMemo, useState } from 'react';
+import { asNightLeave, showClock } from '@/utils/attendance/punchFolding';
 import {
   Dialog,
   DialogContent,
@@ -84,7 +85,8 @@ function draftFrom(override?: DayOverride): Draft {
   return {
     kind: override.kind || 'auto',
     checkIn: override.checkIn || '',
-    checkOut: override.checkOut || '',
+    // A stored '25:10' (after midnight) is shown as 01:10 am and read back on save.
+    checkOut: override.checkOut ? showClock(override.checkOut).replace(' (next day)', ' am') : '',
     lunch: typeof override.lunchMinutes === 'number' ? formatHM(override.lunchMinutes) : '',
     worked: typeof override.workedMinutes === 'number' ? formatHM(override.workedMinutes) : '',
     payFullDay: !!override.payFullDay,
@@ -105,8 +107,9 @@ function overrideFrom(draft: Draft): { override: DayOverride; error?: string } {
   }
   if (draft.checkOut.trim()) {
     const time = parseClock(draft.checkOut);
-    if (!time) return { override, error: 'Left must be a time like 21:10 or 9:10 pm.' };
-    override.checkOut = time;
+    if (!time) return { override, error: 'Left must be a time like 21:10, 9:10 pm or 1:10 am.' };
+    // Before 5 am is after midnight: the night shift ends on the next calendar day.
+    override.checkOut = asNightLeave(time);
   }
   if (draft.lunch.trim()) {
     const minutes = parseHM(draft.lunch);
@@ -291,16 +294,16 @@ const DayEditDialog: React.FC<DayEditDialogProps> = ({
             <Label htmlFor="dayIn">Arrived</Label>
             <Input id="dayIn" inputMode="text" autoComplete="off" placeholder={machine?.checkIn || 'e.g. 10:30 am'} value={draft.checkIn} onChange={(e) => set({ checkIn: e.target.value })} />
             <p className="text-xs text-gray-500">
-              Machine: {machine?.checkIn || '—'}
-              {override.checkIn && override.checkIn !== draft.checkIn ? ` · reads as ${override.checkIn}` : ''}
+              Machine: {showClock(machine?.checkIn) || '—'}
+              {override.checkIn && override.checkIn !== draft.checkIn ? ` · reads as ${showClock(override.checkIn)}` : ''}
             </p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="dayOut">Left</Label>
             <Input id="dayOut" inputMode="text" autoComplete="off" placeholder={machine?.checkOut || 'e.g. 9:10 pm'} value={draft.checkOut} onChange={(e) => set({ checkOut: e.target.value })} />
             <p className="text-xs text-gray-500">
-              Machine: {machine?.checkOut || (machine?.openCheckIn ? 'no check-out' : '—')}
-              {override.checkOut && override.checkOut !== draft.checkOut ? ` · reads as ${override.checkOut}` : ''}
+              Machine: {showClock(machine?.checkOut) || (machine?.openCheckIn ? 'no check-out' : '—')}
+              {override.checkOut && override.checkOut !== draft.checkOut ? ` · reads as ${showClock(override.checkOut)}` : ''}
             </p>
           </div>
           <div className="space-y-1.5">

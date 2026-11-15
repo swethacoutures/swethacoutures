@@ -21,7 +21,7 @@ import { toast } from '@/hooks/use-toast';
 import { saveRecordManually } from '@/utils/attendance/attendanceStore';
 import { hoursBetween, paidHoursForDay } from '@/utils/attendance/salaryCalc';
 import { buildDayTimeline, formatDuration } from '@/utils/attendance/punchSessions';
-import { todayKey } from '@/utils/attendance/punchFolding';
+import { asNightLeave, showClock, todayKey } from '@/utils/attendance/punchFolding';
 import { Switch } from '@/components/ui/switch';
 import type {
   AttendanceEmployee,
@@ -68,13 +68,16 @@ const RecordEditDialog: React.FC<RecordEditDialogProps> = ({
     setEmpCode(record?.empCode || employees[0]?.empCode || '');
     setDate(record?.date || todayKey());
     setCheckIn(record?.checkIn || '');
-    setCheckOut(record?.checkOut || '');
+    // A stored '25:10' is 01:10 after midnight; the time box only takes 00:00–23:59.
+    setCheckOut(showClock(record?.checkOut).slice(0, 5));
     const existing = record?.overrideHours;
     setOverriding(typeof existing === 'number');
     setOverrideHours(typeof existing === 'number' ? String(existing) : '');
   }, [open, record, employees]);
 
-  const previewHours = hoursBetween(checkIn, checkOut);
+  // A leave time before 05:00 and before arrival is after midnight: saved as '25:10'.
+  const leave = checkOut && checkIn && checkOut < checkIn ? asNightLeave(checkOut) : checkOut;
+  const previewHours = hoursBetween(checkIn, leave);
 
   /**
    * What this day will actually be paid, under the shop's current rules.
@@ -86,7 +89,7 @@ const RecordEditDialog: React.FC<RecordEditDialogProps> = ({
   const paidPreview = paidHoursForDay(
     {
       checkIn,
-      checkOut,
+      checkOut: leave,
       hoursWorked: previewHours,
       punches: record?.punches,
       manuallyEdited: true,
@@ -130,7 +133,7 @@ const RecordEditDialog: React.FC<RecordEditDialogProps> = ({
         employeeName: employee?.name || empCode,
         date,
         checkIn,
-        checkOut: checkOut || undefined,
+        checkOut: leave || undefined,
         // null clears a previous override; undefined would be ignored by the merge write.
         overrideHours: overriding ? Number(overrideHours) || 0 : null,
       });
@@ -224,8 +227,8 @@ const RecordEditDialog: React.FC<RecordEditDialogProps> = ({
                   className="flex items-center justify-between font-mono text-xs"
                 >
                   <span>
-                    <span className="text-gray-400">{index + 1}.</span> {period.checkIn}{' '}
-                    <span className="text-gray-400">→</span> {period.checkOut}
+                    <span className="text-gray-400">{index + 1}.</span> {showClock(period.checkIn)}{' '}
+                    <span className="text-gray-400">→</span> {showClock(period.checkOut)}
                   </span>
                   <span className="text-gray-500">{formatDuration(period.minutes)}</span>
                 </div>
@@ -233,7 +236,7 @@ const RecordEditDialog: React.FC<RecordEditDialogProps> = ({
               {machineDay.openCheckIn && (
                 <div className="font-mono text-xs text-amber-700 dark:text-amber-400">
                   <span className="opacity-60">{machineDay.periods.length + 1}.</span>{' '}
-                  {machineDay.openCheckIn} <span className="opacity-60">→</span> ? — never
+                  {showClock(machineDay.openCheckIn)} <span className="opacity-60">→</span> ? — never
                   checked out
                 </div>
               )}

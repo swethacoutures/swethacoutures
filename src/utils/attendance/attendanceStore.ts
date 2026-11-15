@@ -22,6 +22,13 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { hoursBetween } from './salaryCalc';
+import { moveNightPunches, toDateKey } from './punchFolding';
+
+/** The day after a 'YYYY-MM-DD' key. */
+function nextDateKey(dateKey: string): string {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return toDateKey(new Date(year, month - 1, day + 1));
+}
 import { logActivity } from '@/utils/activityLog';
 import {
   DEFAULT_ATTENDANCE_SETTINGS,
@@ -216,9 +223,14 @@ export async function fetchRecords(
   startDate?: string,
   endDate?: string
 ): Promise<AttendanceRecord[]> {
+  /*
+   * One extra day is read past the end: a night shift's 01:10 punch-out saved on the next
+   * calendar day (before the 05:00 work-day rule) belongs to the last day of the range.
+   */
+  const readTo = endDate ? nextDateKey(endDate) : undefined;
   const constraints = [];
   if (startDate) constraints.push(where('date', '>=', startDate));
-  if (endDate) constraints.push(where('date', '<=', endDate));
+  if (readTo) constraints.push(where('date', '<=', readTo));
 
   const snapshot = await getDocs(
     constraints.length
@@ -226,7 +238,10 @@ export async function fetchRecords(
       : query(collection(db, RECORDS_COLLECTION), orderBy('date', 'desc'))
   );
 
-  return snapshot.docs.map((snap) => ({ id: snap.id, ...snap.data() }) as AttendanceRecord);
+  const records = snapshot.docs.map((snap) => ({ id: snap.id, ...snap.data() }) as AttendanceRecord);
+  return moveNightPunches(records)
+    .filter((record) => (!startDate || record.date >= startDate) && (!endDate || record.date <= endDate))
+    .sort((a, b) => b.date.localeCompare(a.date));
 }
 
 /**

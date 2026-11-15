@@ -26,6 +26,7 @@ import { deletePunch, deletePunches } from '@/utils/attendance/deviceStore';
 import type { AttendanceEmployee, DevicePunch } from '@/utils/attendance/types';
 import BulkDeleteDialog, { type DeleteScope } from './BulkDeleteDialog';
 import { punchRoles, type PunchRole } from '@/utils/attendance/punchSessions';
+import { toWorkDay } from '@/utils/attendance/punchFolding';
 import { DEFAULT_ATTENDANCE_SETTINGS, type AttendanceSettings } from '@/utils/attendance/types';
 
 interface PunchesTabProps {
@@ -178,19 +179,22 @@ const PunchesTab: React.FC<PunchesTabProps> = ({
    * role, so the table shows plainly why fifteen presses made one period.
    */
   const rolesByPunch = useMemo(() => {
+    // Grouped by WORK day: a 01:10 punch closes the night before (see toWorkDay).
     const byDay = new Map<string, DevicePunch[]>();
     for (const punch of punches) {
-      const key = `${punch.userPin}_${punch.punchDate}`;
+      const key = `${punch.userPin}_${toWorkDay(punch.punchDate, timeOf(punch).slice(0, 5)).date}`;
       const list = byDay.get(key) || [];
       list.push(punch);
       byDay.set(key, list);
     }
 
     const assigned = new Map<string, PunchRole>();
+    const workTime = (punch: DevicePunch) =>
+      toWorkDay(punch.punchDate, timeOf(punch).slice(0, 5)).time + timeOf(punch).slice(5);
 
     for (const dayPunches of byDay.values()) {
-      const ordered = [...dayPunches].sort((a, b) => timeOf(a).localeCompare(timeOf(b)));
-      const minutes = ordered.map((punch) => timeOf(punch).slice(0, 5));
+      const ordered = [...dayPunches].sort((a, b) => workTime(a).localeCompare(workTime(b)));
+      const minutes = ordered.map((punch) => workTime(punch).slice(0, 5));
       const roles = punchRoles(minutes, settings);
       const claimed = new Set<string>();
 

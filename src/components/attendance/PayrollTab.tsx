@@ -6,6 +6,7 @@
  * day behind their number; any day, and the person's pay settings, can be changed there.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { showClock } from '@/utils/attendance/punchFolding';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -409,7 +410,7 @@ const PayrollTab: React.FC<PayrollTabProps> = ({
                 <span className="font-semibold">{employee.name}</span>
                 <span>{shortDate(day.date)}</span>
                 <span className="font-mono text-xs">
-                  {day.checkIn || '—'} → {day.checkOut || '?'}
+                  {showClock(day.checkIn) || '—'} → {showClock(day.checkOut) || '?'}
                 </span>
                 <span className="text-xs opacity-90">{day.flags.join(' ')}</span>
                 <Button size="sm" variant="outline" className="h-7 border-amber-400 bg-white dark:bg-transparent" onClick={() => setFixing({ employee, date: day.date })}>

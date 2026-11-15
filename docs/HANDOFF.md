@@ -8,9 +8,16 @@ This file holds the working state between chats, so a new chat never needs the o
 - **At the start of a chat:** read this file, then do the first open item under "Next steps", unless the user asks for something else.
 - **At the end of a task:** update "State", "Next steps" and "Last updated".
 
-Last updated: 2026-10-16 (payroll rebuild DEPLOYED to swethacoutures.com and checked live)
+Last updated: 2026-11-15 (night-shift fix committed locally, NOT pushed/deployed yet)
 
 ## State
+
+- **2026-11-15 night-shift fix (local commit, not live):** a punch before 05:00 now closes the
+  PREVIOUS work day, stored as '25:10' (`toWorkDay` in `punchFolding.ts` + same rule in
+  `api/_deviceIngest.ts`). Old records saved on the wrong day are moved back when read
+  (`moveNightPunches` in `fetchRecords`, reads 1 extra day; no DB writes; hand-edited days left
+  alone). Shown as "01:10 (next day)"; day editor takes "1:10 am" as a leave time. Tests:
+  `scripts/test-night.ts` (24). Live-data check not done (admin-key read was blocked).
 
 - **Branch and last commit:** `main` = `origin/main` at `045243d` (payroll rebuild), pushed by the owner;
   Vercel deployed it (live `index-lmFHcHl2.js` = local build). Live Payroll, week 5–11 Oct:
@@ -29,6 +36,7 @@ Last updated: 2026-10-16 (payroll rebuild DEPLOYED to swethacoutures.com and che
 
 | # | Step | Ultracode? | Effort |
 |---|---|---|---|
+| 0 | Push the night-shift fix (owner OK needed: it deploys), then check a real past-midnight day on Payroll | No | Medium |
 | 1 | Owner sets per-person "lunch if not punched" (Srinu, Bhavani, Nallini, Lakshmi), festival holidays, weekly/monthly — in the app, no code | No | — |
 
 **Message for the next chat:** none — step 1 is the owner's own work in the app.
@@ -39,6 +47,10 @@ Last updated: 2026-10-16 (payroll rebuild DEPLOYED to swethacoutures.com and che
 - [NEED: festival holiday dates]
 
 ## Decisions (and why)
+
+- 2026-11-15: work day starts 05:00 (nobody starts before 5 am); after-midnight times stored as
+  24:xx–28:xx so sorting and minute maths need no other change. Why: owner reported a 1 am
+  punch-out counted as the next day's check-in.
 
 - 2026-10-16: short day cut by the minute; extra at day pay ÷ agreed hours, <15 min ignored;
   lunch-if-not-punched per employee (only on visits > 5 h); monthly salary covers Sundays/holidays

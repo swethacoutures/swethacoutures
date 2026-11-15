@@ -5,6 +5,7 @@
  * are edited here too.
  */
 import React, { useEffect, useMemo, useState } from 'react';
+import { showClock } from '@/utils/attendance/punchFolding';
 import {
   Dialog,
   DialogContent,
@@ -361,9 +362,9 @@ const EmployeePayDialog: React.FC<EmployeePayDialogProps> = ({
                         <td colSpan={7} className="px-2 py-2 text-gray-500">{status}</td>
                       ) : (
                         <>
-                          <td className="px-2 py-2 font-mono">{day.checkIn || '—'}</td>
+                          <td className="px-2 py-2 font-mono">{showClock(day.checkIn) || '—'}</td>
                           <td className="px-2 py-2 font-mono">
-                            {day.checkOut || (
+                            {showClock(day.checkOut) || (
                               <span className="font-sans text-amber-700 dark:text-amber-400">{status}</span>
                             )}
                           </td>
@@ -432,7 +433,7 @@ const EmployeePayDialog: React.FC<EmployeePayDialogProps> = ({
                   ) : (
                     <>
                       <p className="font-mono text-gray-700 dark:text-gray-300">
-                        {day.checkIn || '—'} → {day.checkOut || '?'}
+                        {showClock(day.checkIn) || '—'} → {showClock(day.checkOut) || '?'}
                         <span className="font-sans text-gray-500"> · in shop {formatHM(day.inShopMinutes)}</span>
                       </p>
                       <p className="flex flex-wrap gap-x-3 text-xs text-gray-600 dark:text-gray-400">
