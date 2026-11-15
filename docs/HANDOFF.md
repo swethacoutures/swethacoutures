@@ -8,11 +8,11 @@ This file holds the working state between chats, so a new chat never needs the o
 - **At the start of a chat:** read this file, then do the first open item under "Next steps", unless the user asks for something else.
 - **At the end of a task:** update "State", "Next steps" and "Last updated".
 
-Last updated: 2026-11-15 (night-shift fix committed locally, NOT pushed/deployed yet)
+Last updated: 2026-11-15 (night-shift fix pushed and LIVE (index-D97YVuAt.js))
 
 ## State
 
-- **2026-11-15 night-shift fix (local commit, not live):** a punch before 05:00 now closes the
+- **2026-11-15 night-shift fix (LIVE, 745e207):** a punch before 05:00 now closes the
   PREVIOUS work day, stored as '25:10' (`toWorkDay` in `punchFolding.ts` + same rule in
   `api/_deviceIngest.ts`). Old records saved on the wrong day are moved back when read
   (`moveNightPunches` in `fetchRecords`, reads 1 extra day; no DB writes; hand-edited days left
@@ -36,7 +36,7 @@ Last updated: 2026-11-15 (night-shift fix committed locally, NOT pushed/deployed
 
 | # | Step | Ultracode? | Effort |
 |---|---|---|---|
-| 0 | Push the night-shift fix (owner OK needed: it deploys), then check a real past-midnight day on Payroll | No | Medium |
+| 0 | Check a real past-midnight day on Payroll | No | Medium |
 | 1 | Owner sets per-person "lunch if not punched" (Srinu, Bhavani, Nallini, Lakshmi), festival holidays, weekly/monthly — in the app, no code | No | — |
 
 **Message for the next chat:** none — step 1 is the owner's own work in the app.
