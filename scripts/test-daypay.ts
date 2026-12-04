@@ -137,9 +137,9 @@ const month = computePeriod(bhavani, fullMonth, '2026-10-01', '2026-10-31', SETT
 check('every working day in full = exactly ₹12,000', near(month.totals.total, 12000), String(month.totals.total));
 check('Sundays are "in salary", not deducted', month.days.filter((x: { inSalary: boolean }) => x.inSalary).length === 4);
 const workedSunday = computePeriod(bhavani, [...fullMonth, rec('5', '2026-10-11', ['10:00', '16:00'])], '2026-10-01', '2026-10-31', SETTINGS, '2026-11-01');
-check('working a Sunday adds one day value on top (₹444.44)', near(workedSunday.totals.total - 12000, 444.44), String(workedSunday.totals.total));
+check('working a Sunday adds one day value on top (₹12,000 ÷ 31 = ₹387.10)', near(workedSunday.totals.total - 12000, 387.10), String(workedSunday.totals.total));
 const absent = computePeriod(bhavani, fullMonth.slice(1), '2026-10-01', '2026-10-31', SETTINGS, '2026-11-01');
-check('a missed working day costs one day value', near(12000 - absent.totals.total, 444.44) && absent.totals.absentDays === 1);
+check('a missed working day costs one day value', near(12000 - absent.totals.total, 387.10) && absent.totals.absentDays === 1);
 
 console.log('\nAdmin overrides win');
 const base = rec('3', '2026-10-09', ['09:36', '13:25', '15:00']);
@@ -194,6 +194,28 @@ check('extra 13:55', formatHM(week.totals.extraMinutes) === '13:55', formatHM(we
 // repeat as unclear, assumes a 1:00 lunch and flags it (₹672). So ₹12 less, and flagged.
 check('total ₹8,218', Math.abs(week.totals.total - 8218) <= 1, String(week.totals.total));
 check('Sunday flagged for the admin to check', week.days[6].flags.length === 1);
+
+console.log('\nClient call 4 Dec: salary ÷ days in month, lunch in the hours, extra only when approved');
+{
+  // Nalini: ₹12,000/month, 10:00–20:30 with a 30-min lunch, agreed 10.5 h including lunch.
+  const nalini = monthly('7', 12000, 10.5, { lunchIsPaid: true, extraNeedsApproval: true });
+  const day = computeDay(nalini, rec('7', '2026-11-03', ['10:00', '14:00', '14:30', '20:30']), '2026-11-03', SETTINGS, '2026-12-01');
+  check('day value = ₹12,000 ÷ 30 = ₹400', near(day.total, 400), String(day.total));
+  check('lunch counts as work time: 10:30 worked, nothing short', day.workedMinutes === 630 && day.shortMinutes === 0, `${day.workedMinutes} ${day.shortMinutes}`);
+  const late = computeDay(nalini, rec('7', '2026-11-04', ['10:00', '14:00', '14:30', '21:30']), '2026-11-04', SETTINGS, '2026-12-01');
+  check('an hour extra waits for approval: still ₹400', near(late.total, 400) && late.extraAwaitingApproval === true, String(late.total));
+  const approved = computeDay(nalini, rec('7', '2026-11-04', ['10:00', '14:00', '14:30', '21:30'], { dayOverride: { approveExtra: true } }), '2026-11-04', SETTINGS, '2026-12-01');
+  check('approved: the hour is paid on top', approved.total > 400 && !approved.extraAwaitingApproval, String(approved.total));
+  const full: unknown[] = [];
+  for (let d = 1; d <= 30; d++) {
+    const date = `2026-11-${String(d).padStart(2, '0')}`;
+    if (new Date(2026, 10, d).getDay() !== 0) full.push(rec('7', date, ['10:00', '14:00', '14:30', '20:30']));
+  }
+  const nov = computePeriod(nalini, full, '2026-11-01', '2026-11-30', SETTINGS, '2026-12-01');
+  check('full November = exactly ₹12,000 (Sundays paid in salary)', near(nov.totals.total, 12000), String(nov.totals.total));
+  const none = computePeriod(nalini, [], '2026-11-01', '2026-11-30', SETTINGS, '2026-12-01');
+  check('no records = ₹0 (Sundays are not paid to someone not working)', none.totals.total === 0, String(none.totals.total));
+}
 
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) process.exit(1);

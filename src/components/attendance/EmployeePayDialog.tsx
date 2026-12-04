@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
   SelectContent,
@@ -62,11 +63,11 @@ const dayLabel = (date: string) =>
   parseDateKey(date).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 
 /** The lunch cell: the figure, and in small print where it came from. */
-function LunchCell({ day }: { day: DayPay }) {
+function LunchCell({ day, paid = false }: { day: DayPay; paid?: boolean }) {
   if (day.status !== 'worked' || day.lunchSource === 'none') return <span className="text-gray-400">—</span>;
   return (
     <span className="whitespace-nowrap">
-      −{formatHM(day.lunchMinutes)}
+      {paid ? '' : '−'}{formatHM(day.lunchMinutes)}{paid ? ' paid' : ''}
       <span className="block text-[0.7rem] text-gray-500">
         {day.lunchSource === 'punched'
           ? `${day.lunchFrom}→${day.lunchTo}`
@@ -83,6 +84,13 @@ function ExtraCell({ day }: { day: DayPay }) {
   if (day.status !== 'worked' || day.calendar !== 'work') return <span className="text-gray-400">—</span>;
   if (day.extraMinutes > 0) {
     return <span className="font-medium text-amber-700 dark:text-amber-400">+{formatHM(day.extraMinutes)}</span>;
+  }
+  if (day.extraAwaitingApproval) {
+    return (
+      <span className="font-medium text-sky-700 dark:text-sky-400" title="Open the day and tick Approve extra to pay it">
+        +{formatHM(day.rawExtraMinutes)} <span className="block text-[0.7rem]">waiting for approval</span>
+      </span>
+    );
   }
   if (day.rawExtraMinutes > 0) {
     return (
@@ -118,6 +126,8 @@ const PayForm: React.FC<{
   const [lunch, setLunch] = useState(formatHM(rates.lunchIfNotPunched));
   const [extraRate, setExtraRate] = useState(employee.extraRatePerHour ? String(employee.extraRatePerHour) : '');
   const [cycle, setCycle] = useState(defaultPayCycle(employee));
+  const [lunchIsPaid, setLunchIsPaid] = useState(!!employee.lunchIsPaid);
+  const [extraNeedsApproval, setExtraNeedsApproval] = useState(!!employee.extraNeedsApproval);
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
@@ -139,6 +149,8 @@ const PayForm: React.FC<{
         payCycle: cycle,
         lunchIfNotPunchedMinutes: lunchMinutes,
         extraRatePerHour: extra,
+        lunchIsPaid,
+        extraNeedsApproval,
       });
       toast({ title: 'Pay settings saved', description: 'Everything below has been recalculated.' });
       onDone(true);
@@ -200,6 +212,20 @@ const PayForm: React.FC<{
           </SelectContent>
         </Select>
       </div>
+      <label className="col-span-2 flex cursor-pointer items-start gap-2 text-sm sm:col-span-3">
+        <Checkbox checked={lunchIsPaid} onCheckedChange={(checked) => setLunchIsPaid(checked === true)} className="mt-0.5" />
+        <span>
+          Lunch is part of the agreed hours
+          <span className="block text-xs text-gray-500">e.g. 10:00–8:30 with lunch = 10:30 agreed; lunch is not taken off.</span>
+        </span>
+      </label>
+      <label className="col-span-2 flex cursor-pointer items-start gap-2 text-sm sm:col-span-3">
+        <Checkbox checked={extraNeedsApproval} onCheckedChange={(checked) => setExtraNeedsApproval(checked === true)} className="mt-0.5" />
+        <span>
+          Pay extra time only when I approve it
+          <span className="block text-xs text-gray-500">Extra time shows as "waiting"; tick "Approve extra" on that day to pay it.</span>
+        </span>
+      </label>
       <div className="col-span-2 flex justify-end gap-2 sm:col-span-3">
         <Button variant="outline" disabled={saving} onClick={() => onDone(false)}>Cancel</Button>
         <Button disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save pay settings'}</Button>
@@ -267,7 +293,10 @@ const EmployeePayDialog: React.FC<EmployeePayDialogProps> = ({
                 <Badge variant="outline">{payLine}</Badge>
                 <Badge variant="outline">Agreed {formatHM(rates.agreedMinutes)} a day</Badge>
                 <Badge variant="outline">Extra {formatRupees(rates.extraPerMinute * 60)}/hour</Badge>
-                <Badge variant="outline">Lunch if not punched {formatHM(rates.lunchIfNotPunched)}</Badge>
+                <Badge variant="outline">
+                  {employee.lunchIsPaid ? 'Lunch inside agreed hours' : `Lunch if not punched ${formatHM(rates.lunchIfNotPunched)}`}
+                </Badge>
+                {employee.extraNeedsApproval && <Badge variant="outline">Extra only when approved</Badge>}
                 <Badge variant="outline">Settled {defaultPayCycle(employee) === 'weekly' ? 'weekly' : 'monthly'}</Badge>
                 {!editingPay && (
                   <Button size="sm" variant="ghost" onClick={() => setEditingPay(true)}>
@@ -369,7 +398,7 @@ const EmployeePayDialog: React.FC<EmployeePayDialogProps> = ({
                             )}
                           </td>
                           <td className="px-2 py-2 text-right tabular-nums">{day.inShopMinutes ? formatHM(day.inShopMinutes) : '—'}</td>
-                          <td className="px-2 py-2 text-right tabular-nums"><LunchCell day={day} /></td>
+                          <td className="px-2 py-2 text-right tabular-nums"><LunchCell day={day} paid={!!employee.lunchIsPaid} /></td>
                           <td className="px-2 py-2 text-right font-semibold tabular-nums">{day.status === 'worked' ? formatHM(day.workedMinutes) : '—'}</td>
                           <td className="px-2 py-2 text-right tabular-nums text-gray-500">
                             {formatHM(day.agreedMinutes)}
@@ -437,7 +466,7 @@ const EmployeePayDialog: React.FC<EmployeePayDialogProps> = ({
                         <span className="font-sans text-gray-500"> · in shop {formatHM(day.inShopMinutes)}</span>
                       </p>
                       <p className="flex flex-wrap gap-x-3 text-xs text-gray-600 dark:text-gray-400">
-                        <span>Lunch <LunchCell day={day} /></span>
+                        <span>Lunch <LunchCell day={day} paid={!!employee.lunchIsPaid} /></span>
                         <span>Worked <b>{formatHM(day.workedMinutes)}</b> of {formatHM(day.agreedMinutes)}</span>
                         <ExtraCell day={day} />
                       </p>

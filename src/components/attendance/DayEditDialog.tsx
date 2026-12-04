@@ -66,6 +66,7 @@ interface Draft {
   worked: string;
   payFullDay: boolean;
   noExtra: boolean;
+  approveExtra: boolean;
   amount: string;
   note: string;
 }
@@ -79,6 +80,7 @@ const EMPTY: Draft = {
   worked: '',
   payFullDay: false,
   noExtra: false,
+  approveExtra: false,
   amount: '',
   note: '',
 };
@@ -95,6 +97,7 @@ function draftFrom(override?: DayOverride): Draft {
     worked: typeof override.workedMinutes === 'number' ? formatHM(override.workedMinutes) : '',
     payFullDay: !!override.payFullDay,
     noExtra: !!override.noExtra,
+    approveExtra: !!override.approveExtra,
     amount: typeof override.amount === 'number' ? String(override.amount) : '',
     note: override.note || '',
   };
@@ -135,6 +138,7 @@ function overrideFrom(draft: Draft): { override: DayOverride; error?: string } {
   }
   if (draft.payFullDay) override.payFullDay = true;
   if (draft.noExtra) override.noExtra = true;
+  if (draft.approveExtra) override.approveExtra = true;
   if (draft.amount.trim()) {
     const amount = Number(draft.amount);
     if (!Number.isFinite(amount) || amount < 0) return { override, error: 'Amount must be a number.' };
@@ -347,6 +351,15 @@ const DayEditDialog: React.FC<DayEditDialogProps> = ({
               <span className="block text-xs text-gray-500">The extra time still shows; it just earns ₹0.</span>
             </span>
           </label>
+          {employee.extraNeedsApproval && (
+            <label className="flex items-start gap-2 text-sm sm:col-span-2">
+              <Checkbox checked={draft.approveExtra} onCheckedChange={(checked) => set({ approveExtra: checked === true })} className="mt-0.5" />
+              <span>
+                <span className="font-medium">Approve extra hours for this day</span>
+                <span className="block text-xs text-gray-500">Extra time for this person pays only when you tick this.</span>
+              </span>
+            </label>
+          )}
 
           <div className="space-y-1.5">
             <Label htmlFor="dayAmount">Fixed amount for the day (₹)</Label>

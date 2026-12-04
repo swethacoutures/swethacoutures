@@ -26,6 +26,8 @@ export interface DayOverride {
   payFullDay?: boolean;
   /** Do not pay the extra hours on this day. */
   noExtra?: boolean;
+  /** Pay this day's extra hours for someone whose extra time needs approval. */
+  approveExtra?: boolean;
   /** ₹ for the whole day, beating every rule above. */
   amount?: number;
   note?: string;
@@ -71,6 +73,13 @@ export interface AttendanceEmployee {
   lunchIfNotPunchedMinutes?: number;
   /** ₹ per extra hour. Unset = the same hourly rate as a normal day (day pay ÷ agreed hours). */
   extraRatePerHour?: number;
+  /**
+   * Lunch counts as work time (client, 4 Dec 2026): their agreed hours include the lunch, so
+   * nothing is taken off the time in the shop.
+   */
+  lunchIsPaid?: boolean;
+  /** Extra time is shown but paid only on days the admin approves it (`approveExtra`). */
+  extraNeedsApproval?: boolean;
   firstSeenAt?: string;
   createdAt?: string;
   updatedAt?: string;

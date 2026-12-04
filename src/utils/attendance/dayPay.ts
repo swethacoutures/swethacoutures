@@ -78,6 +78,8 @@ export interface DayPay {
   total: number;
   /** A monthly employee's holiday that the salary already pays for. */
   inSalary: boolean;
+  /** Extra time that is not paid until the admin approves it for this day. */
+  extraAwaitingApproval?: boolean;
   /** The admin changed something on this day. */
   edited: boolean;
   /** Plain-English problems the admin should look at before paying. */
@@ -239,6 +241,12 @@ export function calendarKind(dateKey: string, settings: AttendanceSettings): Cal
   return off.includes(parseDateKey(dateKey).getDay()) ? 'weekly-off' : 'work';
 }
 
+/** Days in the calendar month a date falls in (30 for November). */
+export function daysInMonth(dateKey: string): number {
+  const date = parseDateKey(dateKey);
+  return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+}
+
 /** Working days in the calendar month a date falls in — Sundays and holidays left out. */
 export function workingDaysInMonth(dateKey: string, settings: AttendanceSettings): number {
   const date = parseDateKey(dateKey);
@@ -276,8 +284,9 @@ export function ratesFor(
   if (employee.salaryMode === 'daily') dayValue = rate;
   else if (employee.salaryMode === 'hourly') dayValue = rate * (agreedMinutes / 60);
   else if (employee.salaryMode === 'monthly') {
-    const days = workingDaysInMonth(dateKey, settings);
-    dayValue = days > 0 ? rate / days : 0;
+    // Salary ÷ days in the month, Sundays and holidays included (client, 4 Dec 2026:
+    // "12,000 ÷ 30 = 400"). Those days are paid inside the salary, so a full month = salary.
+    dayValue = rate / daysInMonth(dateKey);
   }
 
   const perMinute = agreedMinutes > 0 ? dayValue / agreedMinutes : 0;
@@ -486,7 +495,10 @@ export function computeDay(
     lunchSource = 'not-punched';
   }
 
-  let workedMinutes = reading.complete ? Math.max(0, reading.inShop - lunchMinutes) : 0;
+  // Lunch inside the agreed hours: shown, but not taken off the time worked.
+  let workedMinutes = reading.complete
+    ? Math.max(0, reading.inShop - (employee.lunchIsPaid ? 0 : lunchMinutes))
+    : 0;
   if (typeof override.workedMinutes === 'number') workedMinutes = Math.max(0, override.workedMinutes);
   else if (legacyHours !== undefined) workedMinutes = Math.max(0, legacyHours);
 
@@ -536,7 +548,7 @@ export function computeDay(
     calendarKind(dateKey, settings) === 'work';
 
   const finish = () => {
-    if (salaryCoversMarkedHoliday && typeof override.amount !== 'number') {
+    if (salaryCoversMarkedHoliday && !day.inSalary && typeof override.amount !== 'number') {
       day.basePay += rates.dayValue;
       day.inSalary = true;
     }
@@ -565,6 +577,8 @@ export function computeDay(
     else {
       day.status = 'off';
       day.inSalary = employee.salaryMode === 'monthly';
+      // The month's salary pays its Sundays and holidays (day value = salary ÷ days in month).
+      if (day.inSalary && typeof override.amount !== 'number') day.basePay = rates.dayValue;
     }
     return finish();
   }
@@ -581,11 +595,22 @@ export function computeDay(
       : rates.perMinute * Math.min(workedMinutes, rates.agreedMinutes);
     day.shortMinutes = override.payFullDay ? 0 : Math.max(0, rates.agreedMinutes - workedMinutes);
     day.rawExtraMinutes = Math.max(0, workedMinutes - rates.agreedMinutes);
+    const extraWaitsForApproval = employee.extraNeedsApproval && !override.approveExtra;
     day.extraMinutes =
-      override.noExtra || day.rawExtraMinutes < rates.extraMinMinutes ? 0 : day.rawExtraMinutes;
+      override.noExtra || extraWaitsForApproval || day.rawExtraMinutes < rates.extraMinMinutes
+        ? 0
+        : day.rawExtraMinutes;
+    if (extraWaitsForApproval && day.rawExtraMinutes >= rates.extraMinMinutes) {
+      day.extraAwaitingApproval = true;
+    }
     day.extraPay = rates.extraPerMinute * day.extraMinutes;
   } else {
-    // Sunday or holiday worked: a full day after the holiday minimum, pro-rata below it.
+    // Sunday or holiday worked: a full day after the holiday minimum, pro-rata below it,
+    // on top of the day the salary already pays for it.
+    if (employee.salaryMode === 'monthly' && typeof override.amount !== 'number') {
+      day.basePay = rates.dayValue;
+      day.inSalary = true;
+    }
     day.holidayPay = override.payFullDay
       ? rates.dayValue
       : rates.dayValue * Math.min(1, workedMinutes / rates.holidayFullDayMinutes);
@@ -648,6 +673,32 @@ export function sumDays(days: DayPay[]): PeriodTotals {
   return totals;
 }
 
+/**
+ * A salaried Sunday/holiday with nothing recorded is paid only when the person was working
+ * around it: a worked day in the 6 days before AND in the 6 days after (days after the period
+ * or not yet come count as fine). Someone with no records, or who left or joined mid-month,
+ * is not paid the Sundays they were not with the shop.
+ */
+function unpayIdleOffDays(days: DayPay[], today: string): void {
+  const isWorked = (day: DayPay | undefined) => !!day && (day.status === 'worked' || day.status === 'leave');
+  days.forEach((day, index) => {
+    if (day.status !== 'off' || !day.inSalary) return;
+    // Days before the period are unknown: fine, unless the person was absent in between.
+    const window = days.slice(Math.max(0, index - 6), index);
+    const before =
+      window.some(isWorked) || (index - 6 < 0 && !window.some((d) => d.status === 'absent'));
+    let after = false;
+    for (let i = index + 1; i <= index + 6; i++) {
+      const next = days[i];
+      if (!next || next.date >= today || isWorked(next)) { after = true; break; }
+    }
+    if (before && after) return;
+    day.basePay = 0;
+    day.inSalary = false;
+    day.total = day.basePay + day.extraPay + day.holidayPay;
+  });
+}
+
 /** Every day of a period for one person, and the totals. */
 export function computePeriod(
   employee: AttendanceEmployee,
@@ -669,6 +720,7 @@ export function computePeriod(
   const days = end < start
     ? []
     : eachDate(start, end).map((date) => computeDay(employee, byDate.get(date), date, settings, today));
+  unpayIdleOffDays(days, today);
 
   return { days, totals: sumDays(days), rates: ratesFor(employee, start, settings), needsSetup };
 }

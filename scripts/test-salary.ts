@@ -268,7 +268,7 @@ section("₹10,000/month, 8h days — the owner's worked example");
 
   const r = calculateSalary(monthly(10000), full, '2026-08-01', '2026-08-31', SETTINGS);
   check('expected hours = 208', r.expectedHours === 208, String(r.expectedHours));
-  check('hourly rate ≈ ₹48.08', r.hourlyRate === 48.08, String(r.hourlyRate));
+  check('hourly rate = ₹10,000 ÷ 31 days ÷ 8 h ≈ ₹40.32 (client 4 Dec: salary ÷ days in month)', r.hourlyRate === 40.32, String(r.hourlyRate));
   check('a full month pays the full ₹10,000', r.amount === 10000, String(r.amount));
   check('paid hours = 208 (break already deducted)', r.paidHours === 208, String(r.paidHours));
 }
@@ -298,7 +298,7 @@ section('Leaving early without making it up');
   const r = calculateSalary(monthly(10000), records, '2026-08-01', '2026-08-31', SETTINGS);
   check('paid hours drop to 204', r.paidHours === 204, String(r.paidHours));
   check('pay is docked proportionally, not by a whole day',
-    r.amount === 9807.69, String(r.amount));
+    r.amount === 9838.71, String(r.amount));
   check('which is less than the full salary', r.amount < 10000);
 }
 
@@ -315,9 +315,9 @@ section('Overtime — paid at the same hourly rate');
   check('paid hours are 312', r.paidHours === 312, String(r.paidHours));
   check('88 of them are extra (Sundays are holiday pay instead)', r.overtimeHours === 88, String(r.overtimeHours));
   check('extra is paid at the normal rate, not discarded',
-    r.amount === 14230.77, String(r.amount));
+    r.amount === 13548.39, String(r.amount));
   check('and the extra portion is broken out',
-    r.overtimePay === 4230.77, String(r.overtimePay));
+    r.overtimePay === 3548.39, String(r.overtimePay));
   check('a normal month reports no overtime',
     calculateSalary(monthly(10000),
       Array.from({ length: 26 }, (_, i) => day(`2026-08-${String(i + 1).padStart(2, '0')}`, '09:00', '18:00')),
@@ -329,7 +329,7 @@ section('Absence');
   const records = Array.from({ length: 13 }, (_, i) =>
     day(`2026-08-${String(i + 1).padStart(2, '0')}`, '09:00', '18:00'));
   const r = calculateSalary(monthly(10000), records, '2026-08-01', '2026-08-31', SETTINGS);
-  check('half a month worked pays half', r.amount === 5000, String(r.amount));
+  check('half a month worked: 11 working days + 2 Sundays worked (x2) = 15 day values', r.amount === 4838.71, String(r.amount));
   check('an employee with no records at all earns nothing',
     calculateSalary(monthly(10000), [], '2026-08-01', '2026-08-31', SETTINGS).amount === 0);
 }
@@ -524,7 +524,7 @@ section('Overtime is counted per day, against that person’s standard day');
     r.overtimeDays === 1, String(r.overtimeDays));
   // 16 paid hours at ₹10,000/208 = ₹769.23. The overtime hour is one of those 16.
   check('overtime is already inside the pay, not added twice',
-    r.amount === 769.23, String(r.amount));
+    r.amount === 645.16, String(r.amount));
 }
 
 console.log(`\n${'─'.repeat(60)}`);

@@ -324,6 +324,10 @@ export async function savePaySettings(
     lunchIfNotPunchedMinutes: number;
     /** null = same hourly rate as a normal day. */
     extraRatePerHour: number | null;
+    /** Lunch is inside the agreed hours (paid), not taken off the day. */
+    lunchIsPaid: boolean;
+    /** Extra time pays only on days the admin approves it. */
+    extraNeedsApproval: boolean;
   }
 ): Promise<void> {
   const fields = {
@@ -332,6 +336,8 @@ export async function savePaySettings(
     standardHoursPerDay: pay.standardHoursPerDay,
     payCycle: pay.payCycle,
     lunchIfNotPunchedMinutes: pay.lunchIfNotPunchedMinutes,
+    lunchIsPaid: pay.lunchIsPaid,
+    extraNeedsApproval: pay.extraNeedsApproval,
   };
   await saveEmployee(
     employee.empCode,

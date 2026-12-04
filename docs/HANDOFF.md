@@ -12,6 +12,14 @@ Last updated: 2026-11-15 (night-shift fix pushed and LIVE (index-D97YVuAt.js))
 
 ## State
 
+- **2026-12-04 night, client call (Nalini ₹12,000):** monthly day value = salary ÷ days in the
+  month (12,000 ÷ 30 = ₹400; was ÷ working days = ₹445); Sundays/holidays paid inside the salary
+  only when the person worked within 6 days before and after (`unpayIdleOffDays`, dayPay.ts).
+  New per-person ticks in Edit pay: "Lunch is part of the agreed hours" (`lunchIsPaid`) and
+  "Pay extra time only when I approve it" (`extraNeedsApproval`); day editor "Approve extra
+  hours for this day" (`dayOverride.approveExtra`); waiting extra shows in blue. Owner must set
+  Nalini: agreed 10:30 (10:00–8:30) + both ticks. Tests 79 + 66 + 33 pass.
+
 - **2026-12-04 morning-leave night shift (f40ea12, LIVE 2026-12-04, index-BRykoiUV.js; origin now names `swethacoutures@`, push works from this PC):** client call
   3 Dec: 08:00–14:00, 15:00–06:00 next morning was paid as 8–2 only (06:00 is after the 05:00 line,
   so it opened the next day). Now `moveMorningLeaves` (punchFolding.ts, read time) moves a first
