@@ -12,6 +12,14 @@ Last updated: 2026-11-15 (night-shift fix pushed and LIVE (index-D97YVuAt.js))
 
 ## State
 
+- **2026-12-04 morning-leave night shift (committed f40ea12, NOT pushed/live yet):** client call
+  3 Dec: 08:00–14:00, 15:00–06:00 next morning was paid as 8–2 only (06:00 is after the 05:00 line,
+  so it opened the next day). Now `moveMorningLeaves` (punchFolding.ts, read time) moves a first
+  punch before 08:00 onto the previous day when both days have odd punches; `fetchRecords` reads
+  one day before the range. Day editor has "Left next morning"; RecordEditDialog: leave < arrival
+  = next day. Tests: test-night 33 pass. Open: client's ₹20–30 gap between two boys with the same
+  times = most likely the 15-min extra-time minimum (owner's 2026-10-16 rule); need names + date.
+
 - **2026-11-15 night-shift fix (LIVE, 745e207):** a punch before 05:00 now closes the
   PREVIOUS work day, stored as '25:10' (`toWorkDay` in `punchFolding.ts` + same rule in
   `api/_deviceIngest.ts`). Old records saved on the wrong day are moved back when read
