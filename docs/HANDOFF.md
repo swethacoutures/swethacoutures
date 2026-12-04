@@ -12,7 +12,7 @@ Last updated: 2026-11-15 (night-shift fix pushed and LIVE (index-D97YVuAt.js))
 
 ## State
 
-- **2026-12-04 morning-leave night shift (committed f40ea12, NOT pushed/live yet):** client call
+- **2026-12-04 morning-leave night shift (f40ea12, LIVE 2026-12-04, index-BRykoiUV.js; origin now names `swethacoutures@`, push works from this PC):** client call
   3 Dec: 08:00–14:00, 15:00–06:00 next morning was paid as 8–2 only (06:00 is after the 05:00 line,
   so it opened the next day). Now `moveMorningLeaves` (punchFolding.ts, read time) moves a first
   punch before 08:00 onto the previous day when both days have odd punches; `fetchRecords` reads
