@@ -6,7 +6,7 @@
  * it is saved rather than discovered on the payslip.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { asNightLeave, showClock } from '@/utils/attendance/punchFolding';
+import { asNextDay, asNightLeave, isNextDayTime, showClock } from '@/utils/attendance/punchFolding';
 import {
   Dialog,
   DialogContent,
@@ -60,6 +60,8 @@ interface Draft {
   kind: DayKind | 'auto';
   checkIn: string;
   checkOut: string;
+  /** Left the next morning (night shift): the leave time is on the next calendar day. */
+  nextDay: boolean;
   lunch: string;
   worked: string;
   payFullDay: boolean;
@@ -72,6 +74,7 @@ const EMPTY: Draft = {
   kind: 'auto',
   checkIn: '',
   checkOut: '',
+  nextDay: false,
   lunch: '',
   worked: '',
   payFullDay: false,
@@ -85,8 +88,9 @@ function draftFrom(override?: DayOverride): Draft {
   return {
     kind: override.kind || 'auto',
     checkIn: override.checkIn || '',
-    // A stored '25:10' (after midnight) is shown as 01:10 am and read back on save.
-    checkOut: override.checkOut ? showClock(override.checkOut).replace(' (next day)', ' am') : '',
+    // A stored '30:00' (next morning) is shown as 06:00 with "Left next morning" ticked.
+    checkOut: override.checkOut ? showClock(override.checkOut).slice(0, 5) : '',
+    nextDay: isNextDayTime(override.checkOut),
     lunch: typeof override.lunchMinutes === 'number' ? formatHM(override.lunchMinutes) : '',
     worked: typeof override.workedMinutes === 'number' ? formatHM(override.workedMinutes) : '',
     payFullDay: !!override.payFullDay,
@@ -106,10 +110,18 @@ function overrideFrom(draft: Draft): { override: DayOverride; error?: string } {
     override.checkIn = time;
   }
   if (draft.checkOut.trim()) {
-    const time = parseClock(draft.checkOut);
-    if (!time) return { override, error: 'Left must be a time like 21:10, 9:10 pm or 1:10 am.' };
-    // Before 5 am is after midnight: the night shift ends on the next calendar day.
-    override.checkOut = asNightLeave(time);
+    const raw = draft.checkOut.trim();
+    if (draft.nextDay) {
+      // Next morning: a bare "6" or "6:00" means 6 am, not 6 pm.
+      const time = /[ap]/i.test(raw) ? parseClock(raw) : parseClock(`${raw} am`) || parseClock(raw);
+      if (!time || time >= '12:00') return { override, error: 'Next-morning leave must be a morning time like 6:00 am.' };
+      override.checkOut = asNextDay(time);
+    } else {
+      const time = parseClock(raw);
+      if (!time) return { override, error: 'Left must be a time like 21:10, 9:10 pm or 1:10 am.' };
+      // Before 5 am is after midnight: the night shift ends on the next calendar day.
+      override.checkOut = asNightLeave(time);
+    }
   }
   if (draft.lunch.trim()) {
     const minutes = parseHM(draft.lunch);
@@ -166,7 +178,7 @@ const DayEditDialog: React.FC<DayEditDialogProps> = ({
   const inTime = override.checkIn || machine?.checkIn || machineIn(record);
   const timeError =
     override.checkOut && inTime && override.checkOut <= inTime
-      ? `Left (${override.checkOut}) is before Arrived (${inTime}). Did you mean ${parseClock(`${override.checkOut}pm`) || 'pm'}?`
+      ? `Left (${override.checkOut}) is before Arrived (${inTime}). Did you mean ${parseClock(`${override.checkOut}pm`) || 'pm'}? If they worked through the night, tick "Left next morning".`
       : undefined;
   const error = parsed.error || timeError;
   const preview = useMemo(() => {
@@ -305,6 +317,10 @@ const DayEditDialog: React.FC<DayEditDialogProps> = ({
               Machine: {showClock(machine?.checkOut) || (machine?.openCheckIn ? 'no check-out' : '—')}
               {override.checkOut && override.checkOut !== draft.checkOut ? ` · reads as ${showClock(override.checkOut)}` : ''}
             </p>
+            <label className="flex items-center gap-2 text-xs">
+              <Checkbox checked={draft.nextDay} onCheckedChange={(checked) => set({ nextDay: checked === true })} />
+              <span>Left next morning (worked through the night)</span>
+            </label>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="dayLunch">Lunch (h:mm)</Label>

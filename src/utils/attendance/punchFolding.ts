@@ -66,6 +66,49 @@ export function asNightLeave(time: string): string {
   return `${String(hour + 24).padStart(2, '0')}${time.slice(2)}`;
 }
 
+/** Any 'HH:mm' on the next calendar day → '30:00' style. A time already past 24:00 is kept. */
+export function asNextDay(time: string): string {
+  const hour = Number(time.slice(0, 2));
+  if (Number.isNaN(hour) || hour >= 24) return time;
+  return `${String(hour + 24).padStart(2, '0')}${time.slice(2)}`;
+}
+
+/**
+ * A night shift can end after 05:00. Staff came at 08:00, had lunch 14:00–15:00, came back
+ * at 15:00 and worked till 06:00 the next morning (client, 3 Dec 2026). The 06:00 punch is
+ * after the 05:00 line, so it opened the NEXT day and the night was lost from the pay.
+ *
+ * So a morning punch before 08:00 also closes the previous day, but only when both days say
+ * so: the previous day was left open (odd punches, last one in the afternoon or later) and this
+ * day is odd too, so moving the punch makes both days whole. A forgotten punch-out followed by
+ * a normal four-punch day is left alone. Nobody in this shop starts work before 08:00.
+ */
+export const NIGHT_LEAVE_LATEST = '08:00';
+
+function isOpenDay(punches: string[]): boolean {
+  return punches.length % 2 === 1 && punches[punches.length - 1] >= '12:00';
+}
+
+function moveMorningLeaves(byId: Map<string, AttendanceRecord>) {
+  for (const [key, record] of byId) {
+    if (record.manuallyEdited || record.dayOverride) continue;
+    const punches = [...new Set((record.punches || []).filter(Boolean))].sort();
+    const first = punches[0];
+    if (!first || first < '05:00' || first >= NIGHT_LEAVE_LATEST || punches.length % 2 === 0) continue;
+
+    const previous = byId.get(`${record.empCode}_${previousDateKey(record.date)}`);
+    if (!previous || previous.manuallyEdited || previous.dayOverride) continue;
+    const before = [...new Set((previous.punches || []).filter(Boolean))].sort();
+    if (!isOpenDay(before)) continue;
+
+    previous.punches = [...before, asNextDay(first)];
+    refreshEnds(previous);
+    record.punches = punches.slice(1);
+    if (record.punches.length === 0) byId.delete(key);
+    else refreshEnds(record);
+  }
+}
+
 /**
  * Moves punches saved on the wrong day (before the 05:00 rule existed) to the night before.
  *
@@ -117,7 +160,12 @@ export function moveNightPunches(records: AttendanceRecord[]): AttendanceRecord[
     }
   }
 
-  return [...byId.entries()].filter(([key]) => !dropped.has(key)).map(([, record]) => record);
+  for (const key of dropped) byId.delete(key);
+  // Oldest first, so a run of night shifts moves each morning punch onto the night before it.
+  const sorted = new Map([...byId.entries()].sort(([, a], [, b]) => a.date.localeCompare(b.date)));
+  moveMorningLeaves(sorted);
+  // Same order the records came in (callers list newest first).
+  return [...byId.keys()].filter((key) => sorted.has(key)).map((key) => sorted.get(key)!);
 }
 
 /** First punch in, last punch out, hours between — the same reading as the fold below. */

@@ -107,6 +107,34 @@ check('night has extra time (over 9 h)', nightPay.extraMinutes > 0, String(night
 const nextPay = pay.computeDay(employee, get('7_2026-11-15'), '2026-11-15', SETTINGS, '2026-11-16');
 check('next day starts 10:00', nextPay.checkIn === '10:00', String(nextPay.checkIn));
 
+console.log('\nNight shift ending at 06:00 (client, 3 Dec): 08:00–14:00, 15:00–06:00, then Sunday 10:00–19:00');
+const rec = (code: string, date: string, punches: string[], extra: Record<string, unknown> = {}) => ({
+  id: `${code}_${date}`, empCode: code, employeeName: code, date, punches, checkIn: punches[0],
+  checkOut: punches.length > 1 ? punches[punches.length - 1] : '', hoursWorked: 0, status: 'present', source: 'device', ...extra,
+});
+const night6 = fold.moveNightPunches([
+  rec('7', '2026-11-30', ['06:00', '10:00', '19:00']), // newest first, as the app reads them
+  rec('7', '2026-11-29', ['08:00', '14:00', '15:00']),
+  // Forgot to punch out, next day a normal four-punch day: left alone.
+  rec('8', '2026-11-30', ['07:45', '13:00', '14:00', '19:00']),
+  rec('8', '2026-11-29', ['09:00', '13:00', '14:00']),
+  // Only the 06:00 leave on the next day.
+  rec('9', '2026-11-30', ['06:10']),
+  rec('9', '2026-11-29', ['08:00', '14:00', '15:00']),
+]);
+const g6 = (id: string) => night6.find((r: { id: string }) => r.id === id);
+check('Saturday ends 06:00 next morning (30:00)', show(g6('7_2026-11-29')?.punches) === show(['08:00', '14:00', '15:00', '30:00']), show(g6('7_2026-11-29')));
+check('Sunday is its own day 10:00 → 19:00', show(g6('7_2026-11-30')?.punches) === show(['10:00', '19:00']), show(g6('7_2026-11-30')));
+check('order kept (newest first)', night6[0].id === '7_2026-11-30');
+check('forgotten punch-out not moved', show(g6('8_2026-11-29')?.punches) === show(['09:00', '13:00', '14:00']) && g6('8_2026-11-30')?.checkIn === '07:45');
+check('a day holding only the 06:10 leave is gone', !g6('9_2026-11-30') && g6('9_2026-11-29')?.checkOut === '30:10');
+check('reading twice changes nothing', show(fold.moveNightPunches(night6)) === show(night6));
+const satPay = pay.computeDay(employee, g6('7_2026-11-29'), '2026-11-29', SETTINGS, '2026-12-02');
+check('Saturday worked 21:00 (8–2 and 3–6 am, lunch 1:00 off)', pay.formatHM(satPay.workedMinutes) === '21:00', pay.formatHM(satPay.workedMinutes));
+const sunPay = pay.computeDay(employee, g6('7_2026-11-30'), '2026-11-30', SETTINGS, '2026-12-02');
+check('Sunday 10–19 paid as its own day', sunPay.checkIn === '10:00' && sunPay.total > 0, show({ in: sunPay.checkIn, total: sunPay.total }));
+check('typed next-morning leave: 06:00 → 30:00', fold.asNextDay('06:00') === '30:00' && fold.asNextDay('30:00') === '30:00');
+
 console.log('\nServer device feed');
 const docs = new Map<string, Record<string, unknown>>();
 const store = {

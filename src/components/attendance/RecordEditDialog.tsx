@@ -21,7 +21,7 @@ import { toast } from '@/hooks/use-toast';
 import { saveRecordManually } from '@/utils/attendance/attendanceStore';
 import { hoursBetween, paidHoursForDay } from '@/utils/attendance/salaryCalc';
 import { buildDayTimeline, formatDuration } from '@/utils/attendance/punchSessions';
-import { asNightLeave, showClock, todayKey } from '@/utils/attendance/punchFolding';
+import { asNextDay, showClock, todayKey } from '@/utils/attendance/punchFolding';
 import { Switch } from '@/components/ui/switch';
 import type {
   AttendanceEmployee,
@@ -75,8 +75,8 @@ const RecordEditDialog: React.FC<RecordEditDialogProps> = ({
     setOverrideHours(typeof existing === 'number' ? String(existing) : '');
   }, [open, record, employees]);
 
-  // A leave time before 05:00 and before arrival is after midnight: saved as '25:10'.
-  const leave = checkOut && checkIn && checkOut < checkIn ? asNightLeave(checkOut) : checkOut;
+  // A leave time before arrival is the next morning (night shift): 06:00 is saved as '30:00'.
+  const leave = checkOut && checkIn && checkOut < checkIn ? asNextDay(checkOut) : checkOut;
   const previewHours = hoursBetween(checkIn, leave);
 
   /**
